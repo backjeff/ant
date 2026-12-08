@@ -24,14 +24,14 @@ Plano evolutivo do **Formicarium**, ordenado para que cada fase construa a base 
   * **Divisão de trabalho emergente** via *Response Threshold Model* (Forrageadoras, Escavadoras, Nutrizes, Faxineiras/Coveiras e Soldados com proporção adaptativa sob ataque).
   * **Eventos de ameaça** (besouros intrusos) dando função defensiva prática ao feromônio `ALARM` e aos soldados.
 
-## Fase 4 — Cérebro Neural & Neuroevolução Offline *(Próxima — v0.4)*
+## Fase 4 — Cérebro Neural & Neuroevolução Offline *(Concluída — v0.4)*
 * **Objetivo:** evoluir comportamentos coletivos com Machine Learning mantendo 100% do isolamento sensorial.
 * **Entregas:**
-  * `NeuralBrain` implementando a mesma interface `AntBrain` (mini rede neural MLP ou RNN leve com memória interna curta sobre `SensorInput` vetorizado).
-  * **Neuroevolução por colônia** (Algoritmo Genético / NEAT) rodando em *Web Worker* acelerado, avaliando *fitness* coletivo (sobrevivência, estoque de comida e cria).
-  * Exportação/importação de genomas em JSON e modo comparativo entre gerações ou contra o `BiologicalBrain`.
+  * `NeuralBrain` implementando a mesma interface `AntBrain` (mini rede neural MLP 24→14→8 em `Float32Array` sobre `SensorInput` estritamente local).
+  * **Neuroevolução por colônia** (Algoritmo Genético com elitismo, torneio, crossover e mutação gaussiana) rodando em *Web Worker* acelerado, avaliando *fitness* coletivo.
+  * Gráfico ao vivo de evolução por geração, exportação/importação de genomas em JSON e alternância instantânea entre `BiologicalBrain` e `NeuralBrain`.
 
-## Fase 5 — Escala, Performance e Experiência Offline/Mobile *(v0.5)*
+## Fase 5 — Escala, Performance e Experiência Offline/Mobile *(Próxima — v0.5)*
 * **Objetivo:** escalar a simulação e torná-la instalável e fluida em qualquer dispositivo.
 * **Entregas:**
   * **Web Worker dedicado** separando simulação/evolução da thread de renderização.

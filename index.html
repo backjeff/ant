@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
-      content="Formicarium — Simulação biológica offline de formigueiro com Rainha, cria (ovos, larvas, pupas), castas, túneis escaváveis, defesa contra intrusos e percepção estritamente local."
+      content="Formicarium — Simulação biológica offline de formigueiro com Rainha, cria, castas, túneis escaváveis, cérebro neural plugável e neuroevolução por colônia."
     />
-    <title>Formicarium — Colônia Biológica Autônoma</title>
+    <title>Formicarium — Colônia Autônoma &amp; Neuroevolução</title>
   </head>
   <body>
     <div id="app" class="app-shell">
@@ -16,7 +16,9 @@
           <div class="brand-mark" aria-hidden="true"></div>
           <div>
             <h1 class="brand-title">Formicarium</h1>
-            <p class="brand-sub">Colônia autônoma offline · castas, cria e estigmergia local</p>
+            <p class="brand-sub">
+              Cérebro ativo: <strong id="active-brain-label" class="accent-amber">Biológico v0.3</strong>
+            </p>
           </div>
         </div>
 
@@ -106,143 +108,196 @@
           </div>
         </section>
 
-        <aside class="inspector-rail" aria-label="Inspetor sensorial e parâmetros">
-          <section class="panel-section">
-            <div class="section-head">
-              <h2>Inspetor Individual</h2>
-              <button id="btn-random-ant" class="btn-link" type="button">Aleatória</button>
-            </div>
-            <div id="ant-inspector-body" class="inspector-body">
-              <p class="inspector-empty">
-                Clique em qualquer formiga no terreno para visualizar em tempo real o que suas 3
-                antenas captam — sem acesso ao estado global.
+        <aside class="inspector-rail" aria-label="Inspetor sensorial e laboratório neural">
+          <div class="rail-tabs" role="tablist">
+            <button id="rail-tab-inspect" class="rail-tab active" role="tab" aria-selected="true" type="button">
+              Inspetor &amp; Mundo
+            </button>
+            <button id="rail-tab-evo" class="rail-tab" role="tab" aria-selected="false" type="button">
+              Neuroevolução IA
+            </button>
+          </div>
+
+          <!-- Pane 1: Inspector + Layers + Biological Params -->
+          <div id="rail-pane-inspect" class="rail-pane">
+            <section class="panel-section">
+              <div class="section-head">
+                <h2>Inspetor Individual</h2>
+                <button id="btn-random-ant" class="btn-link" type="button">Aleatória</button>
+              </div>
+              <div id="ant-inspector-body" class="inspector-body">
+                <p class="inspector-empty">
+                  Clique em qualquer formiga no terreno para visualizar em tempo real o que suas 3
+                  antenas captam — sem acesso ao estado global.
+                </p>
+              </div>
+            </section>
+
+            <section class="panel-section">
+              <div class="section-head">
+                <h2>Camadas Visuais</h2>
+              </div>
+              <div class="toggle-list">
+                <label class="toggle-row">
+                  <input id="layer-home" type="checkbox" checked />
+                  <span>Trilha de Casa (HOME)</span>
+                </label>
+                <label class="toggle-row">
+                  <input id="layer-food" type="checkbox" checked />
+                  <span>Trilha de Comida (FOOD)</span>
+                </label>
+                <label class="toggle-row">
+                  <input id="layer-dig" type="checkbox" checked />
+                  <span>Escavação (DIG)</span>
+                </label>
+                <label class="toggle-row">
+                  <input id="layer-brood" type="checkbox" checked />
+                  <span>Sinal da Cria (BROOD)</span>
+                </label>
+                <label class="toggle-row">
+                  <input id="layer-alarm" type="checkbox" checked />
+                  <span>Feromônio de Alarme</span>
+                </label>
+                <label class="toggle-row">
+                  <input id="layer-sensors" type="checkbox" checked />
+                  <span>Antenas da formiga selecionada</span>
+                </label>
+              </div>
+            </section>
+
+            <section class="panel-section">
+              <div class="section-head">
+                <h2>Parâmetros Biológicos</h2>
+              </div>
+              <div class="slider-stack">
+                <label class="slider-field">
+                  <span class="slider-meta">
+                    <span>Evaporação</span>
+                    <output id="val-evap" class="mono">0.0045</output>
+                  </span>
+                  <input id="param-evap" type="range" min="0.001" max="0.02" step="0.0005" value="0.0045" />
+                </label>
+
+                <label class="slider-field">
+                  <span class="slider-meta">
+                    <span>Difusão química</span>
+                    <output id="val-diff" class="mono">0.14</output>
+                  </span>
+                  <input id="param-diff" type="range" min="0.02" max="0.35" step="0.01" value="0.14" />
+                </label>
+
+                <label class="slider-field">
+                  <span class="slider-meta">
+                    <span>Ruído exploratório</span>
+                    <output id="val-noise" class="mono">0.24</output>
+                  </span>
+                  <input id="param-noise" type="range" min="0.06" max="0.5" step="0.02" value="0.24" />
+                </label>
+
+                <label class="slider-field">
+                  <span class="slider-meta">
+                    <span>População inicial</span>
+                    <output id="val-pop" class="mono">240</output>
+                  </span>
+                  <input id="param-pop" type="range" min="40" max="480" step="20" value="240" />
+                </label>
+              </div>
+            </section>
+
+            <section class="panel-section panel-footer">
+              <div class="behavior-breakdown">
+                <div class="breakdown-row">
+                  <span>Forrageando / Trilha</span>
+                  <strong id="stat-foraging" class="mono accent-amber">0</strong>
+                </div>
+                <div class="breakdown-row">
+                  <span>Escavando / Terra</span>
+                  <strong id="stat-digging" class="mono accent-dig">0</strong>
+                </div>
+                <div class="breakdown-row">
+                  <span>Nutrindo cria</span>
+                  <strong id="stat-nursing" class="mono accent-brood">0</strong>
+                </div>
+                <div class="breakdown-row">
+                  <span>Defesa / Alarme</span>
+                  <strong id="stat-defending" class="mono accent-alarm">0</strong>
+                </div>
+                <div class="breakdown-row">
+                  <span>Nascidas / Intrusos abatidos</span>
+                  <strong id="stat-lifecycle" class="mono">0 / 0</strong>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <!-- Pane 2: Offline Colony Neuroevolution Lab -->
+          <div id="rail-pane-evo" class="rail-pane hidden">
+            <section class="panel-section">
+              <div class="section-head">
+                <h2>Cérebro da Colônia</h2>
+              </div>
+              <div class="brain-switch" role="group" aria-label="Selecionar cérebro da colônia">
+                <button id="btn-brain-bio" class="btn-seg active" type="button">Biológico</button>
+                <button id="btn-brain-neural" class="btn-seg" type="button">Neural (MLP)</button>
+              </div>
+              <p class="evo-note">
+                Ambos usam o mesmo contrato <code>SensorInput → AntAction</code> (24 entradas locais → 14 ocultos → 8 saídas, 470 pesos).
               </p>
-            </div>
-          </section>
+            </section>
 
-          <section class="panel-section">
-            <div class="section-head">
-              <h2>Camadas Visuais</h2>
-            </div>
-            <div class="toggle-list">
-              <label class="toggle-row">
-                <input id="layer-home" type="checkbox" checked />
-                <span>Trilha de Casa (HOME)</span>
-              </label>
-              <label class="toggle-row">
-                <input id="layer-food" type="checkbox" checked />
-                <span>Trilha de Comida (FOOD)</span>
-              </label>
-              <label class="toggle-row">
-                <input id="layer-dig" type="checkbox" checked />
-                <span>Escavação (DIG)</span>
-              </label>
-              <label class="toggle-row">
-                <input id="layer-brood" type="checkbox" checked />
-                <span>Sinal da Cria (BROOD)</span>
-              </label>
-              <label class="toggle-row">
-                <input id="layer-alarm" type="checkbox" checked />
-                <span>Feromônio de Alarme</span>
-              </label>
-              <label class="toggle-row">
-                <input id="layer-sensors" type="checkbox" checked />
-                <span>Antenas da formiga selecionada</span>
-              </label>
-            </div>
-          </section>
-
-          <section class="panel-section">
-            <div class="section-head">
-              <h2>Parâmetros Biológicos</h2>
-            </div>
-            <div class="slider-stack">
-              <label class="slider-field">
-                <span class="slider-meta">
-                  <span>Evaporação</span>
-                  <output id="val-evap" class="mono">0.0045</output>
-                </span>
-                <input
-                  id="param-evap"
-                  type="range"
-                  min="0.001"
-                  max="0.02"
-                  step="0.0005"
-                  value="0.0045"
-                />
-              </label>
-
-              <label class="slider-field">
-                <span class="slider-meta">
-                  <span>Difusão química</span>
-                  <output id="val-diff" class="mono">0.14</output>
-                </span>
-                <input
-                  id="param-diff"
-                  type="range"
-                  min="0.02"
-                  max="0.35"
-                  step="0.01"
-                  value="0.14"
-                />
-              </label>
-
-              <label class="slider-field">
-                <span class="slider-meta">
-                  <span>Ruído exploratório</span>
-                  <output id="val-noise" class="mono">0.24</output>
-                </span>
-                <input
-                  id="param-noise"
-                  type="range"
-                  min="0.06"
-                  max="0.5"
-                  step="0.02"
-                  value="0.24"
-                />
-              </label>
-
-              <label class="slider-field">
-                <span class="slider-meta">
-                  <span>População inicial</span>
-                  <output id="val-pop" class="mono">240</output>
-                </span>
-                <input
-                  id="param-pop"
-                  type="range"
-                  min="40"
-                  max="480"
-                  step="20"
-                  value="240"
-                />
-              </label>
-            </div>
-          </section>
-
-          <section class="panel-section panel-footer">
-            <div class="behavior-breakdown">
-              <div class="breakdown-row">
-                <span>Forrageando / Trilha</span>
-                <strong id="stat-foraging" class="mono accent-amber">0</strong>
+            <section class="panel-section">
+              <div class="section-head">
+                <h2>Evolução em Segundo Plano</h2>
+                <span id="evo-status-pill" class="mono evo-status">Parado</span>
               </div>
-              <div class="breakdown-row">
-                <span>Escavando / Terra</span>
-                <strong id="stat-digging" class="mono accent-dig">0</strong>
+
+              <div class="evo-actions">
+                <button id="btn-evo-toggle" class="btn btn-primary" type="button">Iniciar Evolução</button>
+                <button id="btn-evo-step" class="btn" type="button">+1 Gen</button>
+                <button id="btn-evo-reset" class="btn btn-ghost" type="button">Zerar</button>
               </div>
-              <div class="breakdown-row">
-                <span>Nutrindo cria</span>
-                <strong id="stat-nursing" class="mono accent-brood">0</strong>
+
+              <div class="evo-kpis">
+                <div class="evo-kpi">
+                  <span>Geração</span>
+                  <strong id="evo-gen" class="mono">0</strong>
+                </div>
+                <div class="evo-kpi">
+                  <span>Melhor Fitness</span>
+                  <strong id="evo-best-fit" class="mono accent-amber">0</strong>
+                </div>
+                <div class="evo-kpi">
+                  <span>Média Gen</span>
+                  <strong id="evo-avg-fit" class="mono accent-home">0</strong>
+                </div>
+                <div class="evo-kpi">
+                  <span>Entregas (Arena)</span>
+                  <strong id="evo-best-del" class="mono accent-green">0</strong>
+                </div>
               </div>
-              <div class="breakdown-row">
-                <span>Defesa / Alarme</span>
-                <strong id="stat-defending" class="mono accent-alarm">0</strong>
+
+              <div id="evo-chart" class="evo-chart"></div>
+            </section>
+
+            <section class="panel-section panel-footer">
+              <div class="section-head">
+                <h2>Genoma Campeão</h2>
               </div>
-              <div class="breakdown-row">
-                <span>Nascidas / Intrusos abatidos</span>
-                <strong id="stat-lifecycle" class="mono">0 / 0</strong>
+              <div class="evo-genome-actions">
+                <button id="btn-apply-champion" class="btn btn-primary" type="button" disabled>
+                  Aplicar Campeão na Colônia
+                </button>
+                <div class="evo-io-row">
+                  <button id="btn-export-genome" class="btn" type="button" disabled>Exportar JSON</button>
+                  <button id="btn-import-genome" class="btn" type="button">Importar JSON</button>
+                  <input id="input-import-genome" type="file" accept=".json,application/json" class="sr-only" />
+                </div>
               </div>
-            </div>
-          </section>
+              <p id="evo-io-feedback" class="evo-note">
+                Seleção natural por colônia: 12 colônias avaliadas por geração em Web Worker sem travar o canvas.
+              </p>
+            </section>
+          </div>
         </aside>
       </main>
     </div>

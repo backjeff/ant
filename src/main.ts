@@ -4,8 +4,13 @@ import {
   type BrushPreview,
   type RenderLayers,
 } from './render/canvasRenderer.ts';
+import { BiologicalBrain } from './sim/brain/biologicalBrain.ts';
+import { NeuralBrain, type NeuralGenomeJSON } from './sim/brain/neuralBrain.ts';
+import type { EvoWorkerRequest, EvoWorkerResponse } from './sim/evolution/evoWorker.ts';
+import { SeededRng } from './sim/rng.ts';
 import { Terrain, type PresetId } from './sim/types.ts';
 import { AntColonyWorld } from './sim/world.ts';
+import { renderFitnessChart, type FitnessPoint } from './ui/evolutionPanel.ts';
 import { renderAntInspector } from './ui/inspector.ts';
 
 type ToolId = 'inspect' | 'food' | 'dirt' | 'wall' | 'intruder' | 'alarm' | 'erase';
@@ -19,6 +24,7 @@ function requireEl<T extends HTMLElement>(id: string): T {
 }
 
 const canvas = requireEl<HTMLCanvasElement>('colony-canvas');
+const activeBrainLabel = requireEl<HTMLElement>('active-brain-label');
 const metricAnts = requireEl<HTMLElement>('metric-ants');
 const metricBrood = requireEl<HTMLElement>('metric-brood');
 const metricDelivered = requireEl<HTMLElement>('metric-delivered');
@@ -54,7 +60,36 @@ const valDiff = requireEl<HTMLOutputElement>('val-diff');
 const valNoise = requireEl<HTMLOutputElement>('val-noise');
 const valPop = requireEl<HTMLOutputElement>('val-pop');
 
-const world = new AntColonyWorld({}, undefined, 'subterranean_colony');
+// Right-rail tabs & Neuroevolution Lab controls
+const railTabInspect = requireEl<HTMLButtonElement>('rail-tab-inspect');
+const railTabEvo = requireEl<HTMLButtonElement>('rail-tab-evo');
+const railPaneInspect = requireEl<HTMLElement>('rail-pane-inspect');
+const railPaneEvo = requireEl<HTMLElement>('rail-pane-evo');
+
+const btnBrainBio = requireEl<HTMLButtonElement>('btn-brain-bio');
+const btnBrainNeural = requireEl<HTMLButtonElement>('btn-brain-neural');
+const evoStatusPill = requireEl<HTMLElement>('evo-status-pill');
+const btnEvoToggle = requireEl<HTMLButtonElement>('btn-evo-toggle');
+const btnEvoStep = requireEl<HTMLButtonElement>('btn-evo-step');
+const btnEvoReset = requireEl<HTMLButtonElement>('btn-evo-reset');
+const evoGenEl = requireEl<HTMLElement>('evo-gen');
+const evoBestFitEl = requireEl<HTMLElement>('evo-best-fit');
+const evoAvgFitEl = requireEl<HTMLElement>('evo-avg-fit');
+const evoBestDelEl = requireEl<HTMLElement>('evo-best-del');
+const evoChartEl = requireEl<HTMLElement>('evo-chart');
+const btnApplyChampion = requireEl<HTMLButtonElement>('btn-apply-champion');
+const btnExportGenome = requireEl<HTMLButtonElement>('btn-export-genome');
+const btnImportGenome = requireEl<HTMLButtonElement>('btn-import-genome');
+const inputImportGenome = requireEl<HTMLInputElement>('input-import-genome');
+const evoIoFeedback = requireEl<HTMLElement>('evo-io-feedback');
+
+const bioBrain = new BiologicalBrain();
+let currentNeuralBrain: NeuralBrain = NeuralBrain.createRandom(new SeededRng(42019));
+let latestChampionGenome: NeuralGenomeJSON | null = null;
+const fitnessHistory: FitnessPoint[] = [];
+let evoRunning = false;
+
+const world = new AntColonyWorld({}, bioBrain, 'subterranean_colony');
 const renderer = new FormicariumRenderer(canvas, world.config.width, world.config.height);
 
 let isRunning = true;
@@ -73,6 +108,66 @@ const layers: RenderLayers = {
   showAlarmPheromone: true,
   showAntSensors: true,
 };
+
+// Dedicated offline Web Worker for background colony neuroevolution
+const evoWorker = new Worker(new URL('./sim/evolution/evoWorker.ts', import.meta.url), {
+  type: 'module',
+});
+
+function postEvo(req: EvoWorkerRequest): void {
+  evoWorker.postMessage(req);
+}
+
+evoWorker.onmessage = (event: MessageEvent<EvoWorkerResponse>) => {
+  const msg = event.data;
+  if (msg.type === 'status') {
+    evoRunning = msg.running;
+    evoStatusPill.textContent = evoRunning ? 'Evoluindo…' : 'Parado';
+    evoStatusPill.classList.toggle('running', evoRunning);
+    btnEvoToggle.textContent = evoRunning ? 'Pausar Evolução' : 'Iniciar Evolução';
+    if (msg.generation === 0) {
+      evoGenEl.textContent = '0';
+      evoBestFitEl.textContent = '0';
+      evoAvgFitEl.textContent = '0';
+      evoBestDelEl.textContent = '0';
+      fitnessHistory.length = 0;
+      latestChampionGenome = null;
+      btnApplyChampion.disabled = true;
+      btnExportGenome.disabled = true;
+      renderFitnessChart(evoChartEl, fitnessHistory);
+    }
+  } else if (msg.type === 'generation') {
+    const s = msg.summary;
+    latestChampionGenome = s.bestGenome;
+    fitnessHistory.push({
+      generation: s.generation,
+      bestFitness: s.bestFitness,
+      avgFitness: s.avgFitness,
+    });
+    evoGenEl.textContent = String(s.generation);
+    evoBestFitEl.textContent = String(Math.round(s.bestFitness));
+    evoAvgFitEl.textContent = String(Math.round(s.avgFitness));
+    evoBestDelEl.textContent = String(s.bestDelivered);
+    btnApplyChampion.disabled = false;
+    btnExportGenome.disabled = false;
+    renderFitnessChart(evoChartEl, fitnessHistory);
+    evoIoFeedback.textContent = `Gen #${s.generation} concluída em ${s.durationMs}ms · melhor fitness ${Math.round(s.bestFitness)}.`;
+  }
+};
+
+function activateBrain(mode: 'bio' | 'neural'): void {
+  if (mode === 'bio') {
+    world.setBrain(bioBrain);
+    btnBrainBio.classList.add('active');
+    btnBrainNeural.classList.remove('active');
+    activeBrainLabel.textContent = 'Biológico v0.3';
+  } else {
+    world.setBrain(currentNeuralBrain);
+    btnBrainNeural.classList.add('active');
+    btnBrainBio.classList.remove('active');
+    activeBrainLabel.textContent = currentNeuralBrain.name;
+  }
+}
 
 function brushSpecForTool(tool: ToolId): { radius: number; color: string } | null {
   switch (tool) {
@@ -145,6 +240,81 @@ function syncTelemetryUI(): void {
   renderAntInspector(inspectorBody, selectedAnt);
 }
 
+// Right-rail tabs
+railTabInspect.addEventListener('click', () => {
+  railTabInspect.classList.add('active');
+  railTabEvo.classList.remove('active');
+  railPaneInspect.classList.remove('hidden');
+  railPaneEvo.classList.add('hidden');
+});
+
+railTabEvo.addEventListener('click', () => {
+  railTabEvo.classList.add('active');
+  railTabInspect.classList.remove('active');
+  railPaneEvo.classList.remove('hidden');
+  railPaneInspect.classList.add('hidden');
+});
+
+// Brain switcher & Neuroevolution controls
+btnBrainBio.addEventListener('click', () => activateBrain('bio'));
+btnBrainNeural.addEventListener('click', () => activateBrain('neural'));
+
+btnEvoToggle.addEventListener('click', () => {
+  postEvo(evoRunning ? { type: 'pause' } : { type: 'start' });
+});
+
+btnEvoStep.addEventListener('click', () => {
+  postEvo({ type: 'step' });
+});
+
+btnEvoReset.addEventListener('click', () => {
+  postEvo({ type: 'reset', config: { seed: Math.floor(Math.random() * 1000000) } });
+  evoIoFeedback.textContent = 'População neural reiniciada com novos pesos aleatórios.';
+});
+
+btnApplyChampion.addEventListener('click', () => {
+  if (!latestChampionGenome) return;
+  currentNeuralBrain = NeuralBrain.fromJSON(latestChampionGenome);
+  activateBrain('neural');
+  evoIoFeedback.textContent = `Campeão Gen #${currentNeuralBrain.generation} aplicado ao vivo na colônia!`;
+});
+
+btnExportGenome.addEventListener('click', () => {
+  const genome = latestChampionGenome ?? currentNeuralBrain.toJSON();
+  const blob = new Blob([JSON.stringify(genome, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `formicarium-genome-gen${genome.generation}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+  evoIoFeedback.textContent = `Genoma Gen #${genome.generation} exportado em JSON.`;
+});
+
+btnImportGenome.addEventListener('click', () => {
+  inputImportGenome.click();
+});
+
+inputImportGenome.addEventListener('change', async () => {
+  const file = inputImportGenome.files?.[0];
+  if (!file) return;
+  try {
+    const raw = await file.text();
+    const parsed = JSON.parse(raw) as NeuralGenomeJSON;
+    currentNeuralBrain = NeuralBrain.fromJSON(parsed);
+    latestChampionGenome = currentNeuralBrain.toJSON();
+    btnApplyChampion.disabled = false;
+    btnExportGenome.disabled = false;
+    activateBrain('neural');
+    evoIoFeedback.textContent = `Genoma importado (Gen #${currentNeuralBrain.generation}, fitness ${currentNeuralBrain.fitness}) e ativado!`;
+  } catch (err) {
+    evoIoFeedback.textContent = `Erro ao importar JSON: ${(err as Error).message}`;
+  } finally {
+    inputImportGenome.value = '';
+  }
+});
+
+// Playback & world controls
 btnPlayPause.addEventListener('click', () => {
   isRunning = !isRunning;
   btnPlayPause.textContent = isRunning ? 'Pausar' : 'Continuar';
@@ -266,6 +436,7 @@ const resizeObserver = new ResizeObserver(() => {
 });
 resizeObserver.observe(canvas);
 
+renderFitnessChart(evoChartEl, fitnessHistory);
 world.tick();
 syncTelemetryUI();
 
