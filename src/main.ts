@@ -108,7 +108,7 @@ const evoIoFeedback = requireEl<HTMLElement>('evo-io-feedback');
 const savedStyle = (() => {
   try {
     const raw = localStorage.getItem('formicarium_style_v2');
-    if (raw === 'cartoon' || raw === 'realistic_ytong' || raw === 'telemetry_dark') {
+    if (raw === 'cartoon' || raw === 'telemetry_dark') {
       return raw as VisualStyleId;
     }
   } catch {

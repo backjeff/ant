@@ -50,7 +50,7 @@ interface AntSpriteBank {
  * - Batched draw calls for granary seeds (2 calls total) and brood (3 calls total)
  * - Outworld seeds painted directly into the field pixel buffer (0 vector calls)
  * - Smart field refresh cadence (15-30 Hz field pixels while ants & zoom/pan run at 60 FPS)
- * - Pluggable themes: `cartoon` (lightweight default), `realistic_ytong`, and `telemetry_dark`
+ * - Pluggable flat 2D themes: `cartoon` (default) and `telemetry_dark`
  */
 export class FormicariumRenderer {
   private readonly canvas: HTMLCanvasElement;
@@ -62,9 +62,6 @@ export class FormicariumRenderer {
   private readonly fieldPixels: Uint8ClampedArray;
 
   private readonly soilNoise: Uint8Array;
-  private readonly poreNoise: Uint8Array;
-  private readonly wallAO: Float32Array;
-  private readonly wallShadow: Float32Array;
   private lastTerrainHash = -1;
 
   private readonly width: number;
@@ -120,16 +117,12 @@ export class FormicariumRenderer {
 
     const size = worldWidth * worldHeight;
     this.soilNoise = new Uint8Array(size);
-    this.poreNoise = new Uint8Array(size);
-    this.wallAO = new Float32Array(size);
-    this.wallShadow = new Float32Array(size);
 
     let h = 0x811c9dc5;
     for (let i = 0; i < size; i++) {
       h ^= i;
       h = Math.imul(h, 0x01000193);
       this.soilNoise[i] = (h >>> 24) & 0xff;
-      this.poreNoise[i] = (h >>> 16) & 0xff;
     }
 
     this.sprites = this.buildSpriteBank(this.theme);
@@ -241,7 +234,7 @@ export class FormicariumRenderer {
     layers: RenderLayers,
     brush: BrushPreview | null,
   ): void {
-    const terrainChanged = this.ensureWallAO(snap.terrain);
+    const terrainChanged = this.hasTerrainChanged(snap.terrain);
     const layerKey =
       `${layers.showHomePheromone ? 1 : 0}${layers.showFoodPheromone ? 1 : 0}` +
       `${layers.showDigPheromone ? 1 : 0}${layers.showBroodPheromone ? 1 : 0}` +
@@ -368,7 +361,6 @@ export class FormicariumRenderer {
     brush: BrushPreview | null,
   ): void {
     const g = world.grid;
-    this.ensureWallAO(g.terrain);
     this.updateFieldArrays(
       g.terrain,
       g.soil,
@@ -670,9 +662,9 @@ export class FormicariumRenderer {
   }
 
   /**
-   * Computes 2.5D wall Ambient Occlusion & directional shadow only when terrain changes.
+   * Fast terrain hash check so user edits or excavation immediately refresh the field buffer.
    */
-  private ensureWallAO(terrain: Uint8Array): boolean {
+  private hasTerrainChanged(terrain: Uint8Array): boolean {
     let hash = 2166136261;
     for (let i = 0; i < terrain.length; i += 7) {
       hash ^= terrain[i];
@@ -680,48 +672,6 @@ export class FormicariumRenderer {
     }
     if (hash === this.lastTerrainHash) return false;
     this.lastTerrainHash = hash;
-
-    const w = this.width;
-    const h = this.height;
-    const ao = this.wallAO;
-    const sh = this.wallShadow;
-    const wallKind = Terrain.Wall;
-    const dirtKind = Terrain.Dirt;
-
-    ao.fill(0);
-    sh.fill(0);
-
-    for (let y = 2; y < h - 2; y++) {
-      const row = y * w;
-      for (let x = 2; x < w - 2; x++) {
-        const idx = row + x;
-        const t = terrain[idx];
-        if (t === wallKind || t === dirtKind) continue;
-
-        let occ = 0;
-        if (terrain[idx - 1] === wallKind) occ += 0.34;
-        if (terrain[idx + 1] === wallKind) occ += 0.28;
-        if (terrain[idx - w] === wallKind) occ += 0.36;
-        if (terrain[idx + w] === wallKind) occ += 0.24;
-        if (terrain[idx - w - 1] === wallKind) occ += 0.18;
-        if (terrain[idx - w + 1] === wallKind) occ += 0.14;
-        if (terrain[idx + w - 1] === wallKind) occ += 0.14;
-        if (terrain[idx + w + 1] === wallKind) occ += 0.1;
-        if (terrain[idx - 2] === wallKind) occ += 0.12;
-        if (terrain[idx + 2] === wallKind) occ += 0.08;
-        if (terrain[idx - 2 * w] === wallKind) occ += 0.14;
-        if (terrain[idx + 2 * w] === wallKind) occ += 0.08;
-        ao[idx] = Math.min(1, occ);
-
-        let drop = 0;
-        if (terrain[idx - w] === wallKind) drop += 0.55;
-        if (terrain[idx - 1] === wallKind) drop += 0.45;
-        if (terrain[idx - w - 1] === wallKind) drop += 0.35;
-        if (terrain[idx - 2 * w] === wallKind) drop += 0.24;
-        if (terrain[idx - 2] === wallKind) drop += 0.18;
-        sh[idx] = Math.min(1, drop);
-      }
-    }
     return true;
   }
 
@@ -750,9 +700,6 @@ export class FormicariumRenderer {
     const h = this.height;
     const pixels = this.fieldPixels;
     const noise = this.soilNoise;
-    const pores = this.poreNoise;
-    const ao = this.wallAO;
-    const dropSh = this.wallShadow;
     const th = this.theme;
     const isLightBg = th.isLightSubstrate;
     const isCartoon = th.isCartoon;
@@ -779,39 +726,27 @@ export class FormicariumRenderer {
         const idx = row + x;
         const p = idx * 4;
         const t = terrain[idx];
-        const grain = isCartoon ? ((noise[idx] - 128) * 0.025) | 0 : ((noise[idx] - 128) * 0.085) | 0;
+        const grain = isCartoon ? ((noise[idx] - 128) * 0.025) | 0 : ((noise[idx] - 128) * 0.07) | 0;
 
         if (t === wallKind) {
-          const topOpen = y > 0 && terrain[idx - w] !== wallKind;
-          const leftOpen = x > 0 && terrain[idx - 1] !== wallKind;
-          const bottomOpen = y < h - 1 && terrain[idx + w] !== wallKind;
-          const rightOpen = x < w - 1 && terrain[idx + 1] !== wallKind;
+          const isEdge =
+            (y > 0 && terrain[idx - w] !== wallKind) ||
+            (x > 0 && terrain[idx - 1] !== wallKind) ||
+            (y < h - 1 && terrain[idx + w] !== wallKind) ||
+            (x < w - 1 && terrain[idx + 1] !== wallKind);
 
-          if (isCartoon && (topOpen || leftOpen || bottomOpen || rightOpen)) {
-            // Crisp dark-brown cartoon ink border along carved chamber walls!
-            pixels[p] = 88;
-            pixels[p + 1] = 58;
-            pixels[p + 2] = 38;
+          if (isEdge) {
+            // Crisp flat 2D border along carved chamber walls
+            pixels[p] = th.wallBorder.r;
+            pixels[p + 1] = th.wallBorder.g;
+            pixels[p + 2] = th.wallBorder.b;
             pixels[p + 3] = 255;
             continue;
           }
 
-          const porePit =
-            th.wallPorosity > 0
-              ? pores[idx] > 232
-                ? -18 * th.wallPorosity
-                : pores[idx] < 16
-                  ? 7 * th.wallPorosity
-                  : 0
-              : 0;
-
-          let bevel = 0;
-          if (bottomOpen || rightOpen) bevel += th.wallBevelLight * 0.72;
-          if (topOpen || leftOpen) bevel -= th.wallBevelDark * 0.55;
-
-          let wr = th.wallBase.r + grain + porePit + bevel;
-          let wg = th.wallBase.g + grain + porePit + bevel;
-          let wb = th.wallBase.b + grain * 0.9 + porePit * 0.9 + bevel;
+          let wr = th.wallBase.r + grain;
+          let wg = th.wallBase.g + grain;
+          let wb = th.wallBase.b + grain * 0.9;
 
           if (hasMicroclimate) {
             const hum = humidity[idx];
@@ -937,17 +872,6 @@ export class FormicariumRenderer {
           g = chG * (1 - sunMix) + th.outworldFloor.g * sunMix + grain * 0.9;
           b = chB * (1 - sunMix) + th.outworldFloor.b * sunMix + grain * 0.8;
 
-          const shade = Math.min(
-            0.55,
-            ao[idx] * th.ambientOcclusionStrength + dropSh[idx] * (isCartoon ? 0.16 : 0.34),
-          );
-          if (shade > 0.01) {
-            const keep = 1 - shade;
-            r *= keep;
-            g *= keep;
-            b *= keep;
-          }
-
           if (showHumidity && hum > 0.26) {
             const hInt = Math.min(1, (hum - 0.26) / 0.74);
             if (isLightBg) {
@@ -993,12 +917,6 @@ export class FormicariumRenderer {
           r = th.chamberFloorDry.r + grain;
           g = th.chamberFloorDry.g + grain * 0.85;
           b = th.chamberFloorDry.b + grain * 0.7;
-          const shade = Math.min(0.4, ao[idx] * th.ambientOcclusionStrength + dropSh[idx] * 0.2);
-          if (shade > 0.01) {
-            r *= 1 - shade;
-            g *= 1 - shade;
-            b *= 1 - shade;
-          }
         }
 
         // Freshwater pool
@@ -1108,7 +1026,7 @@ export class FormicariumRenderer {
           const blend = 0.58 + 0.42 * fNorm;
           if (hasMicroclimate) {
             // Varied golden/amber/brown seed-mix kernels in pixel buffer
-            const speck = (pores[idx] & 3);
+            const speck = noise[idx] & 3;
             const fr = (speck === 0 ? 198 : speck === 1 ? 156 : 226) + 18 * fNorm;
             const fg = (speck === 0 ? 152 : speck === 1 ? 114 : 184) + 20 * fNorm;
             const fb = (speck === 0 ? 62 : speck === 1 ? 46 : 74) + 10 * fNorm;
