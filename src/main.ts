@@ -36,14 +36,15 @@ const activeBrainLabel = requireEl<HTMLElement>('active-brain-label');
 const perfBadge = requireEl<HTMLElement>('perf-badge');
 const metricAnts = requireEl<HTMLElement>('metric-ants');
 const metricBrood = requireEl<HTMLElement>('metric-brood');
-const metricDelivered = requireEl<HTMLElement>('metric-delivered');
-const metricDug = requireEl<HTMLElement>('metric-dug');
+const metricSeeds = requireEl<HTMLElement>('metric-seeds');
+const metricQueenClimate = requireEl<HTMLElement>('metric-queen-climate');
 const metricTicks = requireEl<HTMLElement>('metric-ticks');
 
 const statForaging = requireEl<HTMLElement>('stat-foraging');
-const statDigging = requireEl<HTMLElement>('stat-digging');
 const statNursing = requireEl<HTMLElement>('stat-nursing');
+const statCleaning = requireEl<HTMLElement>('stat-cleaning');
 const statDefending = requireEl<HTMLElement>('stat-defending');
+const statDeliveredDug = requireEl<HTMLElement>('stat-delivered-dug');
 const statLifecycle = requireEl<HTMLElement>('stat-lifecycle');
 
 const inspectorBody = requireEl<HTMLElement>('ant-inspector-body');
@@ -53,6 +54,9 @@ const btnReset = requireEl<HTMLButtonElement>('btn-reset');
 const btnRandomAnt = requireEl<HTMLButtonElement>('btn-random-ant');
 const presetSelect = requireEl<HTMLSelectElement>('preset-select');
 
+const layerHumidity = requireEl<HTMLInputElement>('layer-humidity');
+const layerTemperature = requireEl<HTMLInputElement>('layer-temperature');
+const layerLight = requireEl<HTMLInputElement>('layer-light');
 const layerHome = requireEl<HTMLInputElement>('layer-home');
 const layerFood = requireEl<HTMLInputElement>('layer-food');
 const layerDig = requireEl<HTMLInputElement>('layer-dig');
@@ -123,6 +127,9 @@ const layers: RenderLayers = {
   showDigPheromone: true,
   showBroodPheromone: true,
   showAlarmPheromone: true,
+  showHumidity: true,
+  showTemperature: true,
+  showLight: false,
   showAntSensors: true,
 };
 
@@ -194,7 +201,7 @@ function activateBrain(mode: 'bio' | 'neural', genome?: NeuralGenomeJSON): void 
     postSim({ type: 'setBrain', mode: 'bio' });
     btnBrainBio.classList.add('active');
     btnBrainNeural.classList.remove('active');
-    activeBrainLabel.textContent = 'Biológico v0.3';
+    activeBrainLabel.textContent = 'Messor barbarus v0.6';
   } else {
     postSim({ type: 'setBrain', mode: 'neural', genome });
     btnBrainNeural.classList.add('active');
@@ -208,6 +215,14 @@ function brushSpecForTool(tool: ToolId): { radius: number; color: string } | nul
   switch (tool) {
     case 'food':
       return { radius: 6.5, color: 'rgba(140, 201, 82, 0.85)' };
+    case 'water':
+      return { radius: 4.5, color: 'rgba(56, 189, 248, 0.92)' };
+    case 'humidity':
+      return { radius: 8.5, color: 'rgba(59, 130, 246, 0.9)' };
+    case 'heat':
+      return { radius: 8.5, color: 'rgba(249, 115, 22, 0.9)' };
+    case 'light':
+      return { radius: 9.5, color: 'rgba(253, 224, 71, 0.9)' };
     case 'dirt':
       return { radius: 6.0, color: 'rgba(200, 139, 85, 0.9)' };
     case 'wall':
@@ -217,7 +232,7 @@ function brushSpecForTool(tool: ToolId): { radius: number; color: string } | nul
     case 'alarm':
       return { radius: 7.5, color: 'rgba(226, 83, 71, 0.88)' };
     case 'erase':
-      return { radius: 7.0, color: 'rgba(242, 236, 225, 0.7)' };
+      return { radius: 7.5, color: 'rgba(242, 236, 225, 0.7)' };
     case 'inspect':
       return null;
   }
@@ -238,14 +253,15 @@ function syncTelemetryUI(snap: WorldSnapshot): void {
   const t = snap.telemetry;
   metricAnts.textContent = `${t.workerCount}/${t.soldierCount}`;
   metricBrood.textContent = `${t.eggCount}·${t.larvaCount}·${t.pupaCount}`;
-  metricDelivered.textContent = String(t.totalDelivered);
-  metricDug.textContent = String(t.cellsDug);
+  metricSeeds.textContent = String(t.storedSeeds);
+  metricQueenClimate.textContent = `${Math.round(t.queenHumidity * 100)}% · ${t.queenTempC.toFixed(0)}°C`;
   metricTicks.textContent = t.tick.toLocaleString('pt-BR');
 
   statForaging.textContent = String(t.followingCount + t.returningCount);
-  statDigging.textContent = String(t.diggingCount + t.carryingDirtCount);
-  statNursing.textContent = String(t.nursingCount);
+  statNursing.textContent = `${t.nursingCount} (${t.broodMoved} mov.)`;
+  statCleaning.textContent = `${t.carryingDirtCount} / ${t.trashExported}`;
   statDefending.textContent = String(t.defendingCount + t.alarmedCount);
+  statDeliveredDug.textContent = `${t.totalDelivered} / ${t.cellsDug}`;
   statLifecycle.textContent = `${t.hatchedCount} / ${t.intrudersDefeated}`;
 
   const msLabel = snap.tickMs > 0 ? `${snap.tickMs.toFixed(1)}ms` : '0.1ms';
@@ -319,7 +335,6 @@ inputImportGenome.addEventListener('change', async () => {
   try {
     const raw = await file.text();
     const parsed = JSON.parse(raw) as NeuralGenomeJSON;
-    // Validate strictly before sending to worker
     const validated = NeuralBrain.fromJSON(parsed).toJSON();
     latestChampionGenome = validated;
     btnApplyChampion.disabled = false;
@@ -383,6 +398,15 @@ document.querySelectorAll<HTMLButtonElement>('.tool-btn[data-tool]').forEach((bt
   });
 });
 
+layerHumidity.addEventListener('change', () => {
+  layers.showHumidity = layerHumidity.checked;
+});
+layerTemperature.addEventListener('change', () => {
+  layers.showTemperature = layerTemperature.checked;
+});
+layerLight.addEventListener('change', () => {
+  layers.showLight = layerLight.checked;
+});
 layerHome.addEventListener('change', () => {
   layers.showHomePheromone = layerHome.checked;
 });

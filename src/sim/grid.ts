@@ -6,9 +6,11 @@ export interface ExcavationResult {
 }
 
 /**
- * 2D Environment Grid storing terrain (floor, rock wall, nest, excavatable dirt),
- * soil compaction, food reserves, loose debris/spoil piles, and five double-buffered
- * pheromone channels (HOME, FOOD, ALARM, DIG, BROOD).
+ * 2D Environment Grid (v0.6) storing:
+ * - Terrain (Floor, Wall, Nest, Dirt) + soil compaction
+ * - Resources (forageable seeds/food, dry granary storedSeeds, drinking water, debris/refuse)
+ * - 5 double-buffered pheromone channels (HOME, FOOD, ALARM, DIG, BROOD)
+ * - 3 physical microclimate fields (humidity, temperature, light) with physical diffusion
  */
 export class EnvironmentGrid {
   readonly width: number;
@@ -18,7 +20,23 @@ export class EnvironmentGrid {
   readonly terrain: Uint8Array;
   readonly soil: Float32Array;
   readonly food: Float32Array;
+  readonly storedSeeds: Float32Array;
+  readonly water: Float32Array;
   readonly debris: Float32Array;
+
+  // Physical microclimate fields (0..1) and fixed environmental emitters
+  humidity: Float32Array;
+  temperature: Float32Array;
+  light: Float32Array;
+
+  readonly humiditySource: Float32Array;
+  readonly temperatureSource: Float32Array;
+  readonly lightSource: Float32Array;
+
+  hasMicroclimate = false;
+  ambientHumidity = 0.22;
+  ambientTemp = 0.25; // ~23°C
+  ambientLight = 0.1; // covered/dark default
 
   home: Float32Array;
   foodPheromone: Float32Array;
@@ -32,7 +50,6 @@ export class EnvironmentGrid {
   private digPheromoneScratch: Float32Array;
   private broodPheromoneScratch: Float32Array;
 
-  /** Cached nest cell indices so nest scent emission is fast and O(nestCells) */
   private nestIndices: number[] = [];
   private alarmActive = false;
   private digActive = false;
@@ -46,7 +63,16 @@ export class EnvironmentGrid {
     this.terrain = new Uint8Array(this.size);
     this.soil = new Float32Array(this.size);
     this.food = new Float32Array(this.size);
+    this.storedSeeds = new Float32Array(this.size);
+    this.water = new Float32Array(this.size);
     this.debris = new Float32Array(this.size);
+
+    this.humidity = new Float32Array(this.size);
+    this.temperature = new Float32Array(this.size);
+    this.light = new Float32Array(this.size);
+    this.humiditySource = new Float32Array(this.size);
+    this.temperatureSource = new Float32Array(this.size);
+    this.lightSource = new Float32Array(this.size);
 
     this.home = new Float32Array(this.size);
     this.foodPheromone = new Float32Array(this.size);
@@ -65,7 +91,17 @@ export class EnvironmentGrid {
     this.terrain.fill(Terrain.Floor);
     this.soil.fill(0);
     this.food.fill(0);
+    this.storedSeeds.fill(0);
+    this.water.fill(0);
     this.debris.fill(0);
+    this.humidity.fill(0.45);
+    this.temperature.fill(0.42);
+    this.light.fill(0.15);
+    this.humiditySource.fill(0);
+    this.temperatureSource.fill(0);
+    this.lightSource.fill(0);
+    this.hasMicroclimate = false;
+
     this.home.fill(0);
     this.foodPheromone.fill(0);
     this.alarm.fill(0);
@@ -135,6 +171,27 @@ export class EnvironmentGrid {
     return count;
   }
 
+  sampleHumidity(x: number, y: number): number {
+    const gx = Math.floor(x);
+    const gy = Math.floor(y);
+    if (gx < 0 || gy < 0 || gx >= this.width || gy >= this.height) return this.ambientHumidity;
+    return this.humidity[gy * this.width + gx];
+  }
+
+  sampleTemperature(x: number, y: number): number {
+    const gx = Math.floor(x);
+    const gy = Math.floor(y);
+    if (gx < 0 || gy < 0 || gx >= this.width || gy >= this.height) return this.ambientTemp;
+    return this.temperature[gy * this.width + gx];
+  }
+
+  sampleLight(x: number, y: number): number {
+    const gx = Math.floor(x);
+    const gy = Math.floor(y);
+    if (gx < 0 || gy < 0 || gx >= this.width || gy >= this.height) return this.ambientLight;
+    return this.light[gy * this.width + gx];
+  }
+
   getFoodAt(x: number, y: number): number {
     const gx = Math.floor(x);
     const gy = Math.floor(y);
@@ -165,6 +222,45 @@ export class EnvironmentGrid {
     }
   }
 
+  getStoredSeedAt(x: number, y: number): number {
+    const gx = Math.floor(x);
+    const gy = Math.floor(y);
+    if (gx < 0 || gy < 0 || gx >= this.width || gy >= this.height) return 0;
+    return this.storedSeeds[gy * this.width + gx];
+  }
+
+  storeSeedAt(x: number, y: number): boolean {
+    const gx = Math.floor(x);
+    const gy = Math.floor(y);
+    if (gx < 1 || gy < 1 || gx >= this.width - 1 || gy >= this.height - 1) return false;
+    const idx = gy * this.width + gx;
+    if (this.terrain[idx] === Terrain.Floor || this.terrain[idx] === Terrain.Nest) {
+      this.storedSeeds[idx] = Math.min(14, this.storedSeeds[idx] + 1);
+      return true;
+    }
+    return false;
+  }
+
+  takeStoredSeedAt(x: number, y: number): boolean {
+    const gx = Math.floor(x);
+    const gy = Math.floor(y);
+    if (gx < 0 || gy < 0 || gx >= this.width || gy >= this.height) return false;
+    const idx = gy * this.width + gx;
+    if (this.storedSeeds[idx] >= 1) {
+      this.storedSeeds[idx] -= 1;
+      if (this.storedSeeds[idx] < 0.01) this.storedSeeds[idx] = 0;
+      return true;
+    }
+    return false;
+  }
+
+  hasWaterAt(x: number, y: number): boolean {
+    const gx = Math.floor(x);
+    const gy = Math.floor(y);
+    if (gx < 0 || gy < 0 || gx >= this.width || gy >= this.height) return false;
+    return this.water[gy * this.width + gx] > 0.2;
+  }
+
   getDebrisAt(x: number, y: number): number {
     const gx = Math.floor(x);
     const gy = Math.floor(y);
@@ -191,7 +287,7 @@ export class EnvironmentGrid {
     if (gx < 1 || gy < 1 || gx >= this.width - 1 || gy >= this.height - 1) return false;
     const idx = gy * this.width + gx;
     if (this.terrain[idx] === Terrain.Floor) {
-      this.debris[idx] = Math.min(8, this.debris[idx] + 1);
+      this.debris[idx] = Math.min(10, this.debris[idx] + 1);
       return true;
     }
     return false;
@@ -261,18 +357,11 @@ export class EnvironmentGrid {
     if (gx < 0 || gy < 0 || gx >= this.width || gy >= this.height) return;
     const idx = gy * this.width + gx;
     this.terrain[idx] = kind;
-    if (kind === Terrain.Wall) {
-      this.soil[idx] = 0;
+    if (kind === Terrain.Wall || kind === Terrain.Dirt) {
+      this.soil[idx] = kind === Terrain.Dirt ? compaction : 0;
       this.food[idx] = 0;
-      this.debris[idx] = 0;
-      this.home[idx] = 0;
-      this.foodPheromone[idx] = 0;
-      this.alarm[idx] = 0;
-      this.digPheromone[idx] = 0;
-      this.broodPheromone[idx] = 0;
-    } else if (kind === Terrain.Dirt) {
-      this.soil[idx] = compaction;
-      this.food[idx] = 0;
+      this.storedSeeds[idx] = 0;
+      this.water[idx] = 0;
       this.debris[idx] = 0;
       this.home[idx] = 0;
       this.foodPheromone[idx] = 0;
@@ -327,6 +416,18 @@ export class EnvironmentGrid {
     }
   }
 
+  paintRectTerrain(x0: number, y0: number, x1: number, y1: number, kind: TerrainKind): void {
+    const minX = Math.max(1, Math.floor(Math.min(x0, x1)));
+    const maxX = Math.min(this.width - 2, Math.ceil(Math.max(x0, x1)));
+    const minY = Math.max(1, Math.floor(Math.min(y0, y1)));
+    const maxY = Math.min(this.height - 2, Math.ceil(Math.max(y0, y1)));
+    for (let y = minY; y <= maxY; y++) {
+      for (let x = minX; x <= maxX; x++) {
+        this.setCellTerrain(x, y, kind);
+      }
+    }
+  }
+
   paintCircleFood(cx: number, cy: number, radius: number, density = 6): void {
     const r2 = radius * radius;
     const minX = Math.max(2, Math.floor(cx - radius));
@@ -351,21 +452,75 @@ export class EnvironmentGrid {
     }
   }
 
-  paintCircleDebris(cx: number, cy: number, radius: number, density = 3): void {
+  paintCircleWater(cx: number, cy: number, radius: number): void {
     const r2 = radius * radius;
-    const minX = Math.max(2, Math.floor(cx - radius));
-    const maxX = Math.min(this.width - 3, Math.ceil(cx + radius));
-    const minY = Math.max(2, Math.floor(cy - radius));
-    const maxY = Math.min(this.height - 3, Math.ceil(cy + radius));
-
-    for (let y = minY; y <= maxY; y++) {
+    for (let y = Math.max(2, Math.floor(cy - radius)); y <= Math.min(this.height - 3, Math.ceil(cy + radius)); y++) {
       const dy = y - cy;
-      for (let x = minX; x <= maxX; x++) {
+      for (let x = Math.max(2, Math.floor(cx - radius)); x <= Math.min(this.width - 3, Math.ceil(cx + radius)); x++) {
         const dx = x - cx;
         if (dx * dx + dy * dy <= r2) {
           const idx = y * this.width + x;
           if (this.terrain[idx] === Terrain.Floor) {
-            this.debris[idx] = Math.min(8, Math.max(this.debris[idx], density));
+            this.water[idx] = 1;
+            this.humidity[idx] = Math.max(this.humidity[idx], 0.65);
+          }
+        }
+      }
+    }
+  }
+
+  paintCircleHumiditySource(cx: number, cy: number, radius: number, strength = 1): void {
+    this.hasMicroclimate = true;
+    const r2 = radius * radius;
+    for (let y = Math.max(1, Math.floor(cy - radius)); y <= Math.min(this.height - 2, Math.ceil(cy + radius)); y++) {
+      const dy = y - cy;
+      for (let x = Math.max(1, Math.floor(cx - radius)); x <= Math.min(this.width - 2, Math.ceil(cx + radius)); x++) {
+        const dx = x - cx;
+        if (dx * dx + dy * dy <= r2) {
+          this.humiditySource[y * this.width + x] = strength;
+        }
+      }
+    }
+  }
+
+  paintCircleHeatSource(cx: number, cy: number, radius: number, strength = 1): void {
+    this.hasMicroclimate = true;
+    const r2 = radius * radius;
+    for (let y = Math.max(1, Math.floor(cy - radius)); y <= Math.min(this.height - 2, Math.ceil(cy + radius)); y++) {
+      const dy = y - cy;
+      for (let x = Math.max(1, Math.floor(cx - radius)); x <= Math.min(this.width - 2, Math.ceil(cx + radius)); x++) {
+        const dx = x - cx;
+        if (dx * dx + dy * dy <= r2) {
+          this.temperatureSource[y * this.width + x] = strength;
+        }
+      }
+    }
+  }
+
+  paintCircleLightSource(cx: number, cy: number, radius: number, strength = 1): void {
+    this.hasMicroclimate = true;
+    const r2 = radius * radius;
+    for (let y = Math.max(1, Math.floor(cy - radius)); y <= Math.min(this.height - 2, Math.ceil(cy + radius)); y++) {
+      const dy = y - cy;
+      for (let x = Math.max(1, Math.floor(cx - radius)); x <= Math.min(this.width - 2, Math.ceil(cx + radius)); x++) {
+        const dx = x - cx;
+        if (dx * dx + dy * dy <= r2) {
+          this.lightSource[y * this.width + x] = strength;
+        }
+      }
+    }
+  }
+
+  paintCircleDebris(cx: number, cy: number, radius: number, density = 3): void {
+    const r2 = radius * radius;
+    for (let y = Math.max(2, Math.floor(cy - radius)); y <= Math.min(this.height - 3, Math.ceil(cy + radius)); y++) {
+      const dy = y - cy;
+      for (let x = Math.max(2, Math.floor(cx - radius)); x <= Math.min(this.width - 3, Math.ceil(cx + radius)); x++) {
+        const dx = x - cx;
+        if (dx * dx + dy * dy <= r2) {
+          const idx = y * this.width + x;
+          if (this.terrain[idx] === Terrain.Floor) {
+            this.debris[idx] = Math.min(10, Math.max(this.debris[idx], density));
           }
         }
       }
@@ -374,14 +529,9 @@ export class EnvironmentGrid {
 
   eraseCircle(cx: number, cy: number, radius: number): void {
     const r2 = radius * radius;
-    const minX = Math.max(1, Math.floor(cx - radius));
-    const maxX = Math.min(this.width - 2, Math.ceil(cx + radius));
-    const minY = Math.max(1, Math.floor(cy - radius));
-    const maxY = Math.min(this.height - 2, Math.ceil(cy + radius));
-
-    for (let y = minY; y <= maxY; y++) {
+    for (let y = Math.max(1, Math.floor(cy - radius)); y <= Math.min(this.height - 2, Math.ceil(cy + radius)); y++) {
       const dy = y - cy;
-      for (let x = minX; x <= maxX; x++) {
+      for (let x = Math.max(1, Math.floor(cx - radius)); x <= Math.min(this.width - 2, Math.ceil(cx + radius)); x++) {
         const dx = x - cx;
         if (dx * dx + dy * dy <= r2) {
           const idx = y * this.width + x;
@@ -390,9 +540,14 @@ export class EnvironmentGrid {
             this.soil[idx] = 0;
           }
           this.food[idx] = 0;
+          this.storedSeeds[idx] = 0;
+          this.water[idx] = 0;
           this.debris[idx] = 0;
           this.alarm[idx] = 0;
           this.digPheromone[idx] = 0;
+          this.humiditySource[idx] = 0;
+          this.temperatureSource[idx] = 0;
+          this.lightSource[idx] = 0;
         }
       }
     }
@@ -400,14 +555,9 @@ export class EnvironmentGrid {
 
   paintCircleAlarm(cx: number, cy: number, radius: number): void {
     const r2 = radius * radius;
-    const minX = Math.max(1, Math.floor(cx - radius));
-    const maxX = Math.min(this.width - 2, Math.ceil(cx + radius));
-    const minY = Math.max(1, Math.floor(cy - radius));
-    const maxY = Math.min(this.height - 2, Math.ceil(cy + radius));
-
-    for (let y = minY; y <= maxY; y++) {
+    for (let y = Math.max(1, Math.floor(cy - radius)); y <= Math.min(this.height - 2, Math.ceil(cy + radius)); y++) {
       const dy = y - cy;
-      for (let x = minX; x <= maxX; x++) {
+      for (let x = Math.max(1, Math.floor(cx - radius)); x <= Math.min(this.width - 2, Math.ceil(cx + radius)); x++) {
         const dx = x - cx;
         if (dx * dx + dy * dy <= r2) {
           const idx = y * this.width + x;
@@ -420,19 +570,98 @@ export class EnvironmentGrid {
     }
   }
 
+  /**
+   * Relaxes physical microclimate gradients (humidity through porous plaster/air,
+   * temperature through nest walls, and light across open/uncovered regions)
+   * using Gauss-Seidel SOR with zero-flux boundaries.
+   */
+  stepMicroclimate(iterations = 1, applySpoilage = true): void {
+    if (!this.hasMicroclimate) return;
+
+    for (let iter = 0; iter < iterations; iter++) {
+      // Humidity wicks smoothly through porous plaster/Ytong & air (decay length ~55 cells)
+      this.relaxFieldSOR(this.humidity, this.humiditySource, this.ambientHumidity, 0.99991, 1.72, false);
+      // Temperature conducts smoothly through nest walls & air (decay length ~34 cells)
+      this.relaxFieldSOR(this.temperature, this.temperatureSource, this.ambientTemp, 0.99978, 1.68, false);
+      // Light diffuses only across uncovered/open air and attenuates sharply into dark corridors
+      this.relaxFieldSOR(this.light, this.lightSource, this.ambientLight, 0.986, 1.25, true);
+    }
+
+    if (!applySpoilage) return;
+
+    // Biological realism (Messor barbarus): seeds left in overly wet chambers (> 62% RH) slowly spoil into waste!
+    for (let i = 0; i < this.size; i++) {
+      if (this.storedSeeds[i] >= 1 && this.humidity[i] > 0.62) {
+        this.storedSeeds[i] -= 0.008;
+        if (this.storedSeeds[i] < 0.05) {
+          this.storedSeeds[i] = 0;
+          this.debris[i] = Math.min(10, this.debris[i] + 1);
+        }
+      }
+    }
+  }
+
+  private relaxFieldSOR(
+    field: Float32Array,
+    sources: Float32Array,
+    ambient: number,
+    alpha: number,
+    omega: number,
+    blockByWall: boolean,
+  ): void {
+    const w = this.width;
+    const h = this.height;
+    const terrain = this.terrain;
+    const ambTerm = (1 - alpha) * ambient;
+
+    for (let y = 1; y < h - 1; y++) {
+      const row = y * w;
+      for (let x = 1; x < w - 1; x++) {
+        const idx = row + x;
+        const src = sources[idx];
+        if (src > 0.01) {
+          field[idx] = src;
+          continue;
+        }
+        if (blockByWall && terrain[idx] === Terrain.Wall) {
+          field[idx] = 0;
+          continue;
+        }
+
+        const avg = (field[idx - 1] + field[idx + 1] + field[idx - w] + field[idx + w]) * 0.25;
+        const target = alpha * avg + ambTerm;
+        const next = field[idx] + omega * (target - field[idx]);
+        field[idx] = next < 0 ? 0 : next > 1 ? 1 : next;
+      }
+    }
+
+    // Zero-flux (Neumann) edges so outer borders don't artificially drain the field
+    for (let x = 0; x < w; x++) {
+      field[x] = field[w + x];
+      field[(h - 1) * w + x] = field[(h - 2) * w + x];
+    }
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      field[row] = field[row + 1];
+      field[row + w - 1] = field[row + w - 2];
+    }
+  }
+
   totalFoodRemaining(): number {
     let sum = 0;
-    for (let i = 0; i < this.size; i++) {
-      sum += this.food[i];
-    }
+    for (let i = 0; i < this.size; i++) sum += this.food[i];
+    return Math.round(sum);
+  }
+
+  totalStoredSeeds(): number {
+    let sum = 0;
+    for (let i = 0; i < this.size; i++) sum += this.storedSeeds[i];
     return Math.round(sum);
   }
 
   totalDebrisCount(): number {
     let sum = 0;
-    for (let i = 0; i < this.size; i++) {
-      sum += this.debris[i];
-    }
+    for (let i = 0; i < this.size; i++) sum += this.debris[i];
     return Math.round(sum);
   }
 

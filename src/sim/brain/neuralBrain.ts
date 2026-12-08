@@ -206,8 +206,12 @@ export class NeuralBrain implements AntBrain {
         turnDelta: 1.05,
         speedFactor: 0.35,
         pickupFood: false,
+        pickupStoredSeed: false,
+        storeSeed: false,
         pickupDebris: false,
+        pickupBrood: false,
         dropCargo: false,
+        drinkWater: false,
         dig: false,
         feedBrood: false,
         attack: false,
@@ -225,8 +229,10 @@ export class NeuralBrain implements AntBrain {
     const speedFactor = 0.28 + (speedOut + 1) * 0.5;
 
     let pickupFood = false;
+    let storeSeed = false;
     let pickupDebris = false;
     let dropCargo = false;
+    let drinkWater = false;
     let dig = false;
     let feedBrood = false;
     let attack = false;
@@ -237,6 +243,14 @@ export class NeuralBrain implements AntBrain {
       triggerUTurn = uTurnGate > -0.15;
     } else if (underfoot.isNest && internal.cargo === 'food' && actionGate > -0.25) {
       dropCargo = true;
+      triggerUTurn = uTurnGate > -0.15;
+    } else if (
+      internal.cargo === 'food' &&
+      underfoot.light < 0.35 &&
+      underfoot.humidity < 0.45 &&
+      actionGate > 0.15
+    ) {
+      storeSeed = true;
       triggerUTurn = uTurnGate > -0.15;
     } else if (
       (internal.cargo === 'dirt' || internal.cargo === 'debris') &&
@@ -251,6 +265,8 @@ export class NeuralBrain implements AntBrain {
       triggerUTurn = uTurnGate > 0;
     } else if (underfoot.hasHungryBrood && actionGate > 0.15) {
       feedBrood = true;
+    } else if (underfoot.hasWater && internal.hydration < 0.6) {
+      drinkWater = true;
     } else if (
       internal.cargo === 'none' &&
       underfoot.hasDebris &&
@@ -294,6 +310,8 @@ export class NeuralBrain implements AntBrain {
       stateLabel = 'defending';
     } else if (emitChannel === 'alarm') {
       stateLabel = 'alarmed';
+    } else if (storeSeed) {
+      stateLabel = 'storing_seed';
     } else if (internal.cargo === 'food') {
       stateLabel = 'returning_home';
     } else if (dig) {
@@ -302,6 +320,8 @@ export class NeuralBrain implements AntBrain {
       stateLabel = 'carrying_dirt';
     } else if (feedBrood) {
       stateLabel = 'nursing';
+    } else if (drinkWater) {
+      stateLabel = 'drinking';
     } else if (Math.max(left.food, center.food, right.food) > 0.02) {
       stateLabel = 'following_food';
     }
@@ -310,8 +330,12 @@ export class NeuralBrain implements AntBrain {
       turnDelta,
       speedFactor,
       pickupFood,
+      pickupStoredSeed: false,
+      storeSeed,
       pickupDebris,
+      pickupBrood: false,
       dropCargo,
+      drinkWater,
       dig,
       feedBrood,
       attack,

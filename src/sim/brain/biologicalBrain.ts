@@ -1,4 +1,4 @@
-import type { AntAction, AntBrain, AntBehaviorState, SensorInput } from '../types.ts';
+import type { AntAction, AntBrain, AntBehaviorState, AntennaReading, SensorInput } from '../types.ts';
 
 function idleAction(
   overrides: Partial<AntAction> & { stateLabel: AntBehaviorState },
@@ -7,8 +7,12 @@ function idleAction(
     turnDelta: 0,
     speedFactor: 0.95,
     pickupFood: false,
+    pickupStoredSeed: false,
+    storeSeed: false,
     pickupDebris: false,
+    pickupBrood: false,
     dropCargo: false,
+    drinkWater: false,
     dig: false,
     feedBrood: false,
     attack: false,
@@ -21,18 +25,15 @@ function idleAction(
 }
 
 /**
- * Pure biological reactive + finite-state + Braitenberg antenna brain (v0.3).
+ * Pure biological reactive + finite-state + Braitenberg antenna brain (v0.6 — Messor barbarus).
  *
  * Imports ONLY `SensorInput` and `AntAction` types.
- * Zero access to world state, global coordinates, or intruder locations.
- * Supports:
- * - Adaptive caste roles (worker polymorphism vs soldier defense)
- * - Uphill ALARM interception (soldiers) vs downhill ALARM evacuation (workers)
- * - Local BROOD pheromone nursing & larval feeding
- * - Stigmergic tunnel excavation, dirt hauling, refuse cleaning, and foraging
+ * Zero access to world state, global coordinates, or chamber labels.
+ * Emergent chamber allocation inside pre-built formicaria arises strictly from local
+ * humidity, temperature, light, enclosure, and 5 chemical pheromone gradients.
  */
 export class BiologicalBrain implements AntBrain {
-  readonly name = 'Biológico v0.3 (Castas + Cria + Defesa)';
+  readonly name = 'Messor barbarus v0.6 (Microclima + Labirinto)';
 
   decide(input: SensorInput): AntAction {
     const { antennae, underfoot, contact, internal, randomA, randomB } = input;
@@ -40,9 +41,11 @@ export class BiologicalBrain implements AntBrain {
     const isSoldier = internal.caste === 'soldier';
 
     const shareEnergy =
-      contact.touchedAnt && internal.energy > 0.72 && contact.otherEnergy < 0.48;
+      contact.touchedAnt &&
+      ((internal.energy > 0.72 && contact.otherEnergy < 0.48) ||
+        (internal.hydration > 0.72 && contact.otherHydration < 0.48));
 
-    // 1. Direct local intruder contact / antennal detection (highest priority!)
+    // 1. Direct local intruder detection (highest priority)
     const seesIntruder =
       contact.touchedIntruder || left.hasIntruder || center.hasIntruder || right.hasIntruder;
 
@@ -61,11 +64,13 @@ export class BiologicalBrain implements AntBrain {
         });
       }
 
-      // Workers raise loud chemical alarm, nip briefly if touched, and evade
-      let evadeTurn = (randomA - 0.5) * 0.6;
-      if (left.hasIntruder) evadeTurn = 0.65;
-      else if (right.hasIntruder) evadeTurn = -0.65;
-      else evadeTurn = randomB < 0.5 ? -0.85 : 0.85;
+      const evadeTurn = left.hasIntruder
+        ? 0.65
+        : right.hasIntruder
+          ? -0.65
+          : randomB < 0.5
+            ? -0.85
+            : 0.85;
 
       return idleAction({
         turnDelta: evadeTurn,
@@ -77,16 +82,18 @@ export class BiologicalBrain implements AntBrain {
       });
     }
 
-    // 2. Reflexive U-turn after picking up food, biting dirt, or dropping cargo
+    // 2. Reflexive U-turn
     if (internal.uTurnTicks > 0) {
       const stateLabel: AntBehaviorState =
         internal.cargo === 'food'
           ? 'returning_home'
-          : internal.cargo === 'dirt'
-            ? 'carrying_dirt'
-            : internal.cargo === 'debris'
-              ? 'cleaning'
-              : 'exploring';
+          : internal.cargo === 'egg' || internal.cargo === 'larva' || internal.cargo === 'pupa'
+            ? 'moving_brood'
+            : internal.cargo === 'dirt'
+              ? 'carrying_dirt'
+              : internal.cargo === 'debris'
+                ? 'cleaning'
+                : 'exploring';
 
       return idleAction({
         turnDelta: 1.05,
@@ -96,31 +103,31 @@ export class BiologicalBrain implements AntBrain {
             ? 'food'
             : internal.cargo === 'dirt'
               ? 'dig'
-              : 'home',
+              : null,
         emitAmount:
           internal.cargo === 'food'
             ? 0.8
             : internal.cargo === 'dirt'
               ? 0.45
-              : 0.3,
+              : 0,
         stateLabel,
       });
     }
 
     const wallBias = this.lateralWallBias(left.blocked, right.blocked);
 
-    // 3. ALARM pheromone gradient:
-    //    - Soldiers rush UPHILL toward the threat to intercept it!
-    //    - Workers scatter DOWNHILL away from danger!
+    // 3. ALARM pheromone response (soldiers rush uphill, workers evacuate downhill)
     const maxAlarm = Math.max(left.alarm, center.alarm, right.alarm, underfoot.alarm);
     if (isSoldier && maxAlarm > 0.03) {
       if (center.blocked || (left.blocked && right.blocked)) {
-        const avoidTurn = !left.blocked && right.blocked ? -0.6 : left.blocked && !right.blocked ? 0.6 : randomA < 0.5 ? -0.8 : 0.8;
-        return idleAction({
-          turnDelta: avoidTurn,
-          speedFactor: 0.55,
-          stateLabel: 'defending',
-        });
+        const avoidTurn = !left.blocked && right.blocked
+          ? -0.6
+          : left.blocked && !right.blocked
+            ? 0.6
+            : randomA < 0.5
+              ? -0.8
+              : 0.8;
+        return idleAction({ turnDelta: avoidTurn, speedFactor: 0.55, stateLabel: 'defending' });
       }
       const interceptTurn = this.steerAlongGradient(
         left.alarm,
@@ -156,7 +163,7 @@ export class BiologicalBrain implements AntBrain {
       });
     }
 
-    // 4. Excavate dirt directly ahead (workers only, empty-handed, motivated by stigmergy or threshold)
+    // 4. Excavate dirt directly ahead (workers only, empty-handed)
     if (!isSoldier && internal.cargo === 'none' && center.isDirt && !underfoot.hasFood) {
       const localFoodTrail = Math.max(left.food, center.food, right.food, underfoot.food);
       const localDig = Math.max(left.dig, center.dig, right.dig, underfoot.dig);
@@ -182,13 +189,9 @@ export class BiologicalBrain implements AntBrain {
     // 5. Tactile obstacle avoidance
     if (center.blocked || (left.blocked && right.blocked)) {
       let avoidTurn: number;
-      if (!left.blocked && right.blocked) {
-        avoidTurn = -0.58;
-      } else if (left.blocked && !right.blocked) {
-        avoidTurn = 0.58;
-      } else {
-        avoidTurn = randomA < 0.5 ? -0.78 : 0.78;
-      }
+      if (!left.blocked && right.blocked) avoidTurn = -0.58;
+      else if (left.blocked && !right.blocked) avoidTurn = 0.58;
+      else avoidTurn = randomA < 0.5 ? -0.78 : 0.78;
 
       const emitChannel =
         internal.cargo === 'food' ? 'food' : internal.cargo === 'none' ? 'home' : null;
@@ -202,11 +205,13 @@ export class BiologicalBrain implements AntBrain {
       const stateLabel: AntBehaviorState =
         internal.cargo === 'food'
           ? 'returning_home'
-          : internal.cargo === 'dirt'
-            ? 'carrying_dirt'
-            : internal.cargo === 'debris'
-              ? 'cleaning'
-              : 'exploring';
+          : internal.cargo === 'egg' || internal.cargo === 'larva' || internal.cargo === 'pupa'
+            ? 'moving_brood'
+            : internal.cargo === 'dirt'
+              ? 'carrying_dirt'
+              : internal.cargo === 'debris'
+                ? 'cleaning'
+                : 'exploring';
 
       return idleAction({
         turnDelta: avoidTurn,
@@ -218,7 +223,70 @@ export class BiologicalBrain implements AntBrain {
       });
     }
 
-    // 6. Nurse feeding hungry larvae directly underfoot
+    // 6. Carrying BROOD (egg / larva / pupa) -> sort into optimal microclimate chamber!
+    if (internal.cargo === 'egg' || internal.cargo === 'larva' || internal.cargo === 'pupa') {
+      const isPupa = internal.cargo === 'pupa';
+      const inDark = underfoot.light < 0.34;
+      const goodSpot = isPupa
+        ? inDark &&
+          underfoot.temperature >= 0.52 &&
+          underfoot.humidity <= 0.62 &&
+          underfoot.openNeighbors >= 3
+        : inDark &&
+          underfoot.humidity >= 0.54 &&
+          underfoot.temperature <= 0.74 &&
+          (underfoot.home > 0.25 || underfoot.isNest) &&
+          underfoot.openNeighbors >= 3;
+
+      const timeoutSpot =
+        internal.stepsSinceDig > 180 && inDark && underfoot.openNeighbors >= 3;
+
+      if (goodSpot || timeoutSpot) {
+        return idleAction({
+          speedFactor: 0.22,
+          dropCargo: true,
+          emitChannel: 'home',
+          emitAmount: 0.45,
+          triggerUTurn: true,
+          stateLabel: 'moving_brood',
+        });
+      }
+
+      // Steer uphill along species-specific brood microclimate comfort (strictly local antennae!)
+      const scoreFn = isPupa ? this.pupaComfort : this.eggLarvaComfort;
+      const turn = this.steerAlongGradient(
+        scoreFn(left),
+        scoreFn(center),
+        scoreFn(right),
+        isPupa
+          ? this.pupaComfortValues(underfoot.humidity, underfoot.temperature, underfoot.light, underfoot.home)
+          : this.eggLarvaComfortValues(underfoot.humidity, underfoot.temperature, underfoot.light, underfoot.home),
+        0.01,
+        internal.wanderNoise * 0.55,
+        randomA,
+        randomB,
+      );
+
+      return idleAction({
+        turnDelta: turn + wallBias,
+        speedFactor: 0.92,
+        emitChannel: 'home',
+        emitAmount: 0.25,
+        stateLabel: 'moving_brood',
+      });
+    }
+
+    // 7. Drinking water if thirsty and standing on or touching water
+    if (internal.hydration < 0.75 && underfoot.hasWater) {
+      return idleAction({
+        turnDelta: (randomA - 0.5) * 0.3,
+        speedFactor: 0.15,
+        drinkWater: true,
+        stateLabel: 'drinking',
+      });
+    }
+
+    // 8. Nurse feeding hungry larvae underfoot
     if (
       !isSoldier &&
       underfoot.hasHungryBrood &&
@@ -234,8 +302,9 @@ export class BiologicalBrain implements AntBrain {
       });
     }
 
-    // 7. Carrying FOOD -> deliver to nest using local HOME gradient
+    // 9. Carrying FOOD / SEED -> deliver to nest OR store in a DRY DARK GRANARY chamber (Messor barbarus!)
     if (internal.cargo === 'food') {
+      // Classic nest drop (for non-labyrinth presets with explicit Nest tiles)
       if (underfoot.isNest) {
         return idleAction({
           speedFactor: 0.25,
@@ -248,48 +317,104 @@ export class BiologicalBrain implements AntBrain {
         });
       }
 
-      const emitAmount = this.foodDeposit(internal.stepsSinceFood);
-      if (center.isNest) {
+      // Messor barbarus granary rule:
+      // Store dry seeds inside DARK (light < 0.32), DRY (humidity < 0.44), sheltered chambers!
+      // Stigmergy: strongly prefer dropping right onto an existing dry seed pile (`hasStoredSeed`).
+      const isDarkDryChamber =
+        underfoot.light < 0.22 &&
+        underfoot.humidity < 0.44 &&
+        underfoot.openNeighbors === 4 &&
+        !underfoot.hasDebris;
+
+      const onExistingGranary = isDarkDryChamber && underfoot.hasStoredSeed;
+      const startNewGranary =
+        isDarkDryChamber &&
+        underfoot.home > 0.03 &&
+        underfoot.home < 0.72 &&
+        internal.stepsSinceFood > 16 &&
+        randomB < 0.28;
+
+      if (onExistingGranary || startNewGranary) {
         return idleAction({
-          turnDelta: wallBias,
-          speedFactor: 1.0,
+          speedFactor: 0.22,
+          storeSeed: true,
           emitChannel: 'food',
-          emitAmount,
-          shareEnergy,
-          stateLabel: 'returning_home',
-        });
-      }
-      if (left.isNest && !right.isNest) {
-        return idleAction({
-          turnDelta: -0.36,
-          speedFactor: 0.95,
-          emitChannel: 'food',
-          emitAmount,
-          shareEnergy,
-          stateLabel: 'returning_home',
-        });
-      }
-      if (right.isNest && !left.isNest) {
-        return idleAction({
-          turnDelta: 0.36,
-          speedFactor: 0.95,
-          emitChannel: 'food',
-          emitAmount,
-          shareEnergy,
-          stateLabel: 'returning_home',
+          emitAmount: 0.72,
+          shareEnergy: true,
+          triggerUTurn: true,
+          stateLabel: 'storing_seed',
         });
       }
 
-      const turn = this.steerAlongGradient(
-        left.home,
-        center.home,
-        right.home,
-        underfoot.home,
-        0.002,
-        internal.wanderNoise * 0.65,
-        randomA,
-        randomB,
-      );
+      const emitAmount = this.foodDeposit(internal.stepsSinceFood);
+
+      // Direct contact with nest or dry granary pile
+      if (center.isNest) {
+        return idleAction({ turnDelta: wallBias, speedFactor: 1.0, emitChannel: 'food', emitAmount, shareEnergy, stateLabel: 'returning_home' });
+      }
+      if (left.isNest && !right.isNest) {
+        return idleAction({ turnDelta: -0.36, speedFactor: 0.95, emitChannel: 'food', emitAmount, shareEnergy, stateLabel: 'returning_home' });
+      }
+      if (right.isNest && !left.isNest) {
+        return idleAction({ turnDelta: 0.36, speedFactor: 0.95, emitChannel: 'food', emitAmount, shareEnergy, stateLabel: 'returning_home' });
+      }
+
+      if (underfoot.light < 0.35) {
+        if (left.hasStoredSeed && left.humidity < 0.44 && !right.hasStoredSeed) {
+          return idleAction({ turnDelta: -0.36 + wallBias, speedFactor: 0.95, emitChannel: 'food', emitAmount, stateLabel: 'storing_seed' });
+        }
+        if (right.hasStoredSeed && right.humidity < 0.44 && !left.hasStoredSeed) {
+          return idleAction({ turnDelta: 0.36 + wallBias, speedFactor: 0.95, emitChannel: 'food', emitAmount, stateLabel: 'storing_seed' });
+        }
+      }
+
+      // Steer along HOME pheromone back to nest; when in bright Outworld, also prefer darker shade
+      // (entrance tube); once inside a too-wet dark chamber, drift toward drier dark granary ground.
+      const maxHome = Math.max(left.home, center.home, right.home);
+      let turn: number;
+      if (underfoot.light > 0.36 && maxHome < 0.015) {
+        // Out in bright Outworld with no HOME trail yet: seek darker shade (entrance) + any faint HOME
+        const shadeScore = (a: AntennaReading): number =>
+          a.blocked ? 0 : Math.max(0, underfoot.light - a.light) * 1.4 + a.home * 2.0;
+        turn = this.steerAlongGradient(
+          shadeScore(left),
+          shadeScore(center),
+          shadeScore(right),
+          underfoot.home * 2.0,
+          0.004,
+          internal.wanderNoise * 0.65,
+          randomA,
+          randomB,
+        );
+      } else if (underfoot.light < 0.32 && underfoot.humidity > 0.48 && !underfoot.isNest) {
+        // Inside a dark but overly humid chamber (>48% RH): move toward drier dark chamber for granary storage!
+        const dryScore = (a: AntennaReading): number => {
+          if (a.blocked || a.light > 0.38) return 0;
+          return Math.max(0, 0.78 - a.humidity) + (a.hasStoredSeed ? 0.35 : 0);
+        };
+        turn = this.steerAlongGradient(
+          dryScore(left),
+          dryScore(center),
+          dryScore(right),
+          Math.max(0, 0.78 - underfoot.humidity),
+          0.01,
+          internal.wanderNoise * 0.55,
+          randomA,
+          randomB,
+        );
+      } else {
+        // Pure, undiluted HOME pheromone gradient following
+        turn = this.steerAlongGradient(
+          left.home,
+          center.home,
+          right.home,
+          underfoot.home,
+          0.002,
+          internal.wanderNoise * 0.6,
+          randomA,
+          randomB,
+        );
+      }
 
       return idleAction({
         turnDelta: turn + wallBias,
@@ -297,35 +422,41 @@ export class BiologicalBrain implements AntBrain {
         emitChannel: 'food',
         emitAmount,
         shareEnergy,
-        stateLabel: 'returning_home',
+        stateLabel: underfoot.light < 0.35 ? 'storing_seed' : 'returning_home',
       });
     }
 
-    // 8. Carrying DIRT or DEBRIS -> haul out to open spoil mounds
+    // 10. Carrying DIRT or DEBRIS (Necrophoresis / Husks / Excavated Earth)
+    //     Carry away from dark/humid nest into BRIGHT, DRY, LOW-HOME corners (Midden / Outworld)!
     if (internal.cargo === 'dirt' || internal.cargo === 'debris') {
       const stateLabel: AntBehaviorState =
         internal.cargo === 'dirt' ? 'carrying_dirt' : 'cleaning';
 
-      const farEnoughFromNest = !underfoot.isNest && underfoot.home < 0.42;
-      const onExistingPile = underfoot.hasDebris && farEnoughFromNest && internal.stepsSinceDig > 6;
+      const farFromNest = !underfoot.isNest && underfoot.home < 0.22;
+      const isDrySpot = underfoot.humidity <= 0.46;
+      const inBrightOutworld = underfoot.light > 0.58 && isDrySpot && farFromNest;
+      const onExistingDryMidden =
+        underfoot.hasDebris && isDrySpot && farFromNest && internal.stepsSinceDig > 6;
       const inOpenClearing =
         underfoot.openNeighbors === 4 &&
-        !underfoot.isNest &&
-        underfoot.home < 0.24 &&
-        internal.stepsSinceDig > 14;
+        isDrySpot &&
+        farFromNest &&
+        internal.stepsSinceDig > 18;
       const tiredOfHauling =
-        !underfoot.isNest && underfoot.openNeighbors >= 3 && internal.stepsSinceDig > 105;
+        !underfoot.isNest &&
+        underfoot.openNeighbors >= 3 &&
+        underfoot.home < 0.32 &&
+        internal.stepsSinceDig > 130;
 
-      if (onExistingPile || inOpenClearing || tiredOfHauling) {
-        return idleAction({
-          speedFactor: 0.25,
-          dropCargo: true,
-          triggerUTurn: true,
-          stateLabel,
-        });
+      if (inBrightOutworld && (underfoot.hasDebris || internal.stepsSinceDig > 26)) {
+        return idleAction({ speedFactor: 0.25, dropCargo: true, triggerUTurn: true, stateLabel });
+      }
+      if (onExistingDryMidden || inOpenClearing || tiredOfHauling) {
+        return idleAction({ speedFactor: 0.25, dropCargo: true, triggerUTurn: true, stateLabel });
       }
 
-      if (farEnoughFromNest) {
+      // Steer toward existing dry refuse pile to form a clean single cemetery/midden
+      if (farFromNest && isDrySpot) {
         if (left.hasDebris && !right.hasDebris) {
           return idleAction({ turnDelta: -0.32 + wallBias, speedFactor: 0.92, stateLabel });
         }
@@ -334,26 +465,59 @@ export class BiologicalBrain implements AntBrain {
         }
       }
 
-      let haulTurn = (randomA - 0.5) * 2 * internal.wanderNoise * 0.85;
-      const digTotal = left.dig + center.dig + right.dig;
-      if (digTotal > 0.01) {
-        if (left.dig < right.dig - 0.008) haulTurn -= 0.28;
-        else if (right.dig < left.dig - 0.008) haulTurn += 0.28;
-        else if (center.dig > underfoot.dig) haulTurn += randomB < 0.5 ? -0.38 : 0.38;
-      } else if (underfoot.isNest || underfoot.home > 0.55) {
-        if (left.home < right.home - 0.015) haulTurn -= 0.22;
-        else if (right.home < left.home - 0.015) haulTurn += 0.22;
-      }
+      // Steer uphill on (light + dryness - home - dig) -> naturally exits dark humid nest into bright dry outworld!
+      const dumpScore = (a: AntennaReading): number =>
+        a.blocked ? 0 : a.light * 1.1 + (1 - a.humidity) * 0.7 + (1 - a.home) * 0.65 + (1 - a.dig) * 0.4;
+      const uDump =
+        underfoot.light * 1.1 +
+        (1 - underfoot.humidity) * 0.7 +
+        (1 - underfoot.home) * 0.65 +
+        (1 - underfoot.dig) * 0.4;
+
+      const haulTurn = this.steerAlongGradient(
+        dumpScore(left),
+        dumpScore(center),
+        dumpScore(right),
+        uDump,
+        0.02,
+        internal.wanderNoise * 0.75,
+        randomA,
+        randomB,
+      );
 
       return idleAction({
         turnDelta: haulTurn + wallBias,
-        speedFactor: 0.88,
+        speedFactor: 0.9,
         shareEnergy,
         stateLabel,
       });
     }
 
-    // 9. Empty-handed: pick up food directly underfoot (soldiers rarely carry food unless right on it)
+    // 11. Empty-handed: rescue damp seeds before they mold!
+    if (
+      !isSoldier &&
+      underfoot.hasStoredSeed &&
+      underfoot.humidity > 0.52 &&
+      randomB < 0.65
+    ) {
+      return idleAction({
+        speedFactor: 0.22,
+        pickupStoredSeed: true,
+        triggerUTurn: true,
+        stateLabel: 'storing_seed',
+      });
+    }
+
+    // 12. Empty-handed: relocate misplaced brood (egg/larva in dry/bright spot or pupa in cool/wet spot)
+    if (!isSoldier && underfoot.hasMisplacedBrood && randomB < 0.5) {
+      return idleAction({
+        speedFactor: 0.22,
+        pickupBrood: true,
+        stateLabel: 'moving_brood',
+      });
+    }
+
+    // 13. Empty-handed: pick up forageable food underfoot
     if (underfoot.hasFood && (!isSoldier || randomB < 0.25)) {
       return idleAction({
         speedFactor: 0.2,
@@ -365,12 +529,15 @@ export class BiologicalBrain implements AntBrain {
       });
     }
 
-    // Clean stray debris inside or right around nest
+    // 14. Clean stray debris/husks/corpses inside dark or humid nest chambers (Necrophoresis!)
     if (
       !isSoldier &&
       underfoot.hasDebris &&
-      (underfoot.isNest || underfoot.home > 0.52) &&
-      randomB < 0.42
+      (underfoot.isNest ||
+        underfoot.humidity > 0.48 ||
+        underfoot.home > 0.38 ||
+        (underfoot.light < 0.32 && underfoot.humidity < 0.44 && underfoot.home > 0.04)) &&
+      randomB < 0.48
     ) {
       return idleAction({
         speedFactor: 0.25,
@@ -380,32 +547,42 @@ export class BiologicalBrain implements AntBrain {
       });
     }
 
-    // Nurse attraction to BROOD pheromone (Response Threshold Model)
+    // 15. Thirsty ant -> seek drinking water directly if sensed
+    if (internal.hydration < 0.48) {
+      if (center.hasWater) {
+        return idleAction({ turnDelta: wallBias, speedFactor: 1.0, stateLabel: 'drinking' });
+      }
+      if (left.hasWater && !right.hasWater) {
+        return idleAction({ turnDelta: -0.38, speedFactor: 1.0, stateLabel: 'drinking' });
+      }
+      if (right.hasWater && !left.hasWater) {
+        return idleAction({ turnDelta: 0.38, speedFactor: 1.0, stateLabel: 'drinking' });
+      }
+    }
+
+    // 16. Nurse attraction to BROOD pheromone
     const maxBrood = Math.max(left.brood, center.brood, right.brood);
     if (
       !isSoldier &&
       internal.energy > 0.58 &&
       (left.hasBrood || center.hasBrood || right.hasBrood || maxBrood > internal.broodThreshold * 0.22)
     ) {
-      let nurseTurn: number;
-      if (center.hasBrood) {
-        nurseTurn = 0;
-      } else if (left.hasBrood && !right.hasBrood) {
-        nurseTurn = -0.34;
-      } else if (right.hasBrood && !left.hasBrood) {
-        nurseTurn = 0.34;
-      } else {
-        nurseTurn = this.steerAlongGradient(
-          left.brood,
-          center.brood,
-          right.brood,
-          underfoot.brood,
-          0.005,
-          internal.wanderNoise * 0.55,
-          randomA,
-          randomB,
-        );
-      }
+      const nurseTurn = center.hasBrood
+        ? 0
+        : left.hasBrood && !right.hasBrood
+          ? -0.34
+          : right.hasBrood && !left.hasBrood
+            ? 0.34
+            : this.steerAlongGradient(
+                left.brood,
+                center.brood,
+                right.brood,
+                underfoot.brood,
+                0.005,
+                internal.wanderNoise * 0.55,
+                randomA,
+                randomB,
+              );
 
       return idleAction({
         turnDelta: nurseTurn + wallBias,
@@ -417,8 +594,8 @@ export class BiologicalBrain implements AntBrain {
       });
     }
 
-    // Rest briefly in nest if energy is depleted
-    if (underfoot.isNest && internal.energy < 0.45) {
+    // Rest briefly in nest / dark humid core if energy depleted
+    if ((underfoot.isNest || (underfoot.home > 0.72 && underfoot.light < 0.25)) && internal.energy < 0.42) {
       return idleAction({
         turnDelta: (randomA - 0.5) * 0.4,
         speedFactor: 0.18,
@@ -430,10 +607,9 @@ export class BiologicalBrain implements AntBrain {
 
     const homeAmount = this.homeDeposit(internal.stepsSinceNest);
 
-    // Soldiers patrol perimeter & tunnels near active trails when no alarm is active
+    // Soldiers patrol perimeter & nest approaches
     if (isSoldier) {
       let patrolTurn = (randomA - 0.5) * 2 * internal.wanderNoise * 0.9;
-      // Gently stay within colony neighborhood by loosely orbiting mid-range HOME scent
       if (underfoot.home < 0.04 && Math.max(left.home, center.home, right.home) > 0.01) {
         patrolTurn = this.steerAlongGradient(
           left.home,
@@ -461,34 +637,13 @@ export class BiologicalBrain implements AntBrain {
 
     // Direct antennal touch with food
     if (center.hasFood) {
-      return idleAction({
-        turnDelta: wallBias,
-        speedFactor: 1.05,
-        emitChannel: 'home',
-        emitAmount: homeAmount,
-        shareEnergy,
-        stateLabel: 'following_food',
-      });
+      return idleAction({ turnDelta: wallBias, speedFactor: 1.05, emitChannel: 'home', emitAmount: homeAmount, shareEnergy, stateLabel: 'following_food' });
     }
     if (left.hasFood && !right.hasFood) {
-      return idleAction({
-        turnDelta: -0.38,
-        speedFactor: 1.0,
-        emitChannel: 'home',
-        emitAmount: homeAmount,
-        shareEnergy,
-        stateLabel: 'following_food',
-      });
+      return idleAction({ turnDelta: -0.38, speedFactor: 1.0, emitChannel: 'home', emitAmount: homeAmount, shareEnergy, stateLabel: 'following_food' });
     }
     if (right.hasFood && !left.hasFood) {
-      return idleAction({
-        turnDelta: 0.38,
-        speedFactor: 1.0,
-        emitChannel: 'home',
-        emitAmount: homeAmount,
-        shareEnergy,
-        stateLabel: 'following_food',
-      });
+      return idleAction({ turnDelta: 0.38, speedFactor: 1.0, emitChannel: 'home', emitAmount: homeAmount, shareEnergy, stateLabel: 'following_food' });
     }
 
     // Follow FOOD pheromone trail
@@ -565,6 +720,28 @@ export class BiologicalBrain implements AntBrain {
       shareEnergy,
       stateLabel: 'exploring',
     });
+  }
+
+  private eggLarvaComfort = (a: AntennaReading): number =>
+    a.blocked ? 0 : this.eggLarvaComfortValues(a.humidity, a.temperature, a.light, a.home);
+
+  private eggLarvaComfortValues(h: number, t: number, l: number, home: number): number {
+    // Messor barbarus eggs & larvae: dark, humid (65-85% RH), mild temp (24-27°C)
+    const humScore = Math.max(0, 1 - Math.abs(h - 0.76) * 1.4);
+    const tempScore = Math.max(0, 1 - Math.abs(t - 0.45) * 1.5);
+    const darkScore = 1 - l;
+    return humScore * 1.2 + darkScore * 0.9 + tempScore * 0.45 + home * 0.55;
+  }
+
+  private pupaComfort = (a: AntennaReading): number =>
+    a.blocked ? 0 : this.pupaComfortValues(a.humidity, a.temperature, a.light, a.home);
+
+  private pupaComfortValues(h: number, t: number, l: number, home: number): number {
+    // Pupae / cocoons: dark, warm (28-31°C -> t ~ 0.78), moderately dry (35-52% RH -> h ~ 0.42)
+    const tempScore = Math.max(0, 1 - Math.abs(t - 0.78) * 1.35);
+    const humScore = Math.max(0, 1 - Math.abs(h - 0.42) * 1.4);
+    const darkScore = 1 - l;
+    return tempScore * 1.3 + darkScore * 0.85 + humScore * 0.65 + home * 0.25;
   }
 
   private lateralWallBias(leftBlocked: boolean, rightBlocked: boolean): number {

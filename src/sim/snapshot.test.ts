@@ -20,7 +20,7 @@ describe('WorldSnapshot transferable packing (v0.5)', () => {
     expect(snapshot.brood.length).toBe(world.brood.length);
     expect(snapshot.intruders.length).toBe(world.intruders.length);
     expect(snapshot.tickMs).toBe(0.42);
-    // 9 grid buffers + 1 packed ants buffer = 10 transferable ArrayBuffers
-    expect(transferables.length).toBe(10);
+    // 14 grid buffers (terrain, soil, food, storedSeeds, water, debris, humidity, temperature, light, 5 pheromones) + 1 packed ants buffer = 15 transferables
+    expect(transferables.length).toBe(15);
   });
 });

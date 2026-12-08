@@ -7,7 +7,7 @@ export const Terrain = {
 
 export type TerrainKind = (typeof Terrain)[keyof typeof Terrain];
 
-export type CargoKind = 'none' | 'food' | 'dirt' | 'debris';
+export type CargoKind = 'none' | 'food' | 'dirt' | 'debris' | 'egg' | 'larva' | 'pupa';
 
 export type AntCaste = 'worker' | 'soldier';
 
@@ -19,6 +19,9 @@ export type AntBehaviorState =
   | 'exploring'
   | 'following_food'
   | 'returning_home'
+  | 'storing_seed'
+  | 'moving_brood'
+  | 'drinking'
   | 'digging'
   | 'carrying_dirt'
   | 'cleaning'
@@ -28,13 +31,14 @@ export type AntBehaviorState =
   | 'alarmed';
 
 export type PresetId =
+  | 'messor_formicarium'
   | 'subterranean_colony'
   | 'open_meadow'
   | 'double_bridge'
   | 'foraging_rings';
 
 /**
- * Local chemical + tactile reading at a single physical antenna tip.
+ * Local chemical + physical microclimate + tactile reading at a single physical antenna tip.
  */
 export interface AntennaReading {
   readonly home: number;
@@ -42,9 +46,17 @@ export interface AntennaReading {
   readonly alarm: number;
   readonly dig: number;
   readonly brood: number;
+  /** Local relative humidity [0..1] (0=dry, 1=saturated) */
+  readonly humidity: number;
+  /** Local normalized temperature [0..1] mapped to 20°C..32°C */
+  readonly temperature: number;
+  /** Local light intensity [0..1] (0=dark covered chamber, 1=bright outworld) */
+  readonly light: number;
   readonly blocked: boolean;
   readonly isDirt: boolean;
   readonly hasFood: boolean;
+  readonly hasStoredSeed: boolean;
+  readonly hasWater: boolean;
   readonly hasDebris: boolean;
   readonly hasBrood: boolean;
   readonly hasIntruder: boolean;
@@ -60,9 +72,15 @@ export interface UnderfootReading {
   readonly alarm: number;
   readonly dig: number;
   readonly brood: number;
+  readonly humidity: number;
+  readonly temperature: number;
+  readonly light: number;
   readonly hasFood: boolean;
+  readonly hasStoredSeed: boolean;
+  readonly hasWater: boolean;
   readonly hasDebris: boolean;
   readonly hasHungryBrood: boolean;
+  readonly hasMisplacedBrood: boolean;
   readonly isNest: boolean;
   /** Tactile openness of immediate 4-connected neighborhood (0..4) */
   readonly openNeighbors: number;
@@ -77,6 +95,7 @@ export interface ContactReading {
   readonly otherCarryingFood: boolean;
   readonly otherCargo: CargoKind;
   readonly otherEnergy: number;
+  readonly otherHydration: number;
   readonly otherState: AntBehaviorState | null;
 }
 
@@ -88,6 +107,7 @@ export interface InternalStateReading {
   readonly caste: AntCaste;
   readonly hp: number;
   readonly energy: number;
+  readonly hydration: number;
   readonly cargo: CargoKind;
   readonly carryingFood: boolean;
   readonly stepsSinceNest: number;
@@ -127,8 +147,12 @@ export interface AntAction {
   readonly turnDelta: number;
   readonly speedFactor: number;
   readonly pickupFood: boolean;
+  readonly pickupStoredSeed: boolean;
+  readonly storeSeed: boolean;
   readonly pickupDebris: boolean;
+  readonly pickupBrood: boolean;
   readonly dropCargo: boolean;
+  readonly drinkWater: boolean;
   readonly dig: boolean;
   readonly feedBrood: boolean;
   readonly attack: boolean;
@@ -141,8 +165,7 @@ export interface AntAction {
 
 /**
  * Pluggable decision interface.
- * Phase 1-3 use BiologicalBrain; Phase 4 drops in NeuralBrain / NEAT
- * with the exact same sensory contract.
+ * BiologicalBrain (Messor barbarus) and NeuralBrain both share this exact contract.
  */
 export interface AntBrain {
   readonly name: string;
@@ -161,8 +184,10 @@ export interface AntAgent {
   hp: number;
   readonly maxHp: number;
   energy: number;
+  hydration: number;
   cargo: CargoKind;
   carryingFood: boolean;
+  carriedBrood: BroodEntity | null;
   stepsSinceNest: number;
   stepsSinceFood: number;
   stepsSinceDig: number;
@@ -185,6 +210,7 @@ export interface QueenEntity {
   energy: number;
   layCooldown: number;
   eggsLaid: number;
+  isRelocating: boolean;
 }
 
 export interface BroodEntity {
@@ -233,13 +259,19 @@ export interface WorldTelemetry {
   readonly larvaCount: number;
   readonly pupaCount: number;
   readonly hatchedCount: number;
+  readonly broodMoved: number;
   readonly intruderCount: number;
   readonly intrudersDefeated: number;
   readonly colonyFood: number;
+  readonly storedSeeds: number;
   readonly totalDelivered: number;
   readonly foodRemaining: number;
   readonly cellsDug: number;
   readonly debrisCount: number;
+  readonly trashExported: number;
+  readonly queenHumidity: number;
+  readonly queenTempC: number;
+  readonly queenLight: number;
   readonly carryingCount: number;
   readonly exploringCount: number;
   readonly followingCount: number;
@@ -255,8 +287,8 @@ export interface WorldTelemetry {
 export const DEFAULT_WORLD_CONFIG: WorldConfig = {
   width: 200,
   height: 132,
-  initialAnts: 240,
-  maxAnts: 560,
+  initialAnts: 220,
+  maxAnts: 540,
   antSpeed: 0.62,
   maxTurnRate: 0.42,
   antennaReach: 3.5,

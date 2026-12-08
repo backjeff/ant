@@ -19,11 +19,16 @@ import {
 } from './types.ts';
 
 /**
- * Headless biological ant colony simulation engine (v0.3).
+ * Headless biological ant colony simulation engine (v0.6 — Messor barbarus).
  *
- * Includes Queen & full brood metamorphosis (egg -> larva -> pupa -> adult),
- * caste polymorphism (workers & soldiers), BROOD nursing pheromone, and
- * predatory intruder beetles defended locally via ALARM stigmergy.
+ * Includes:
+ * - Pre-built labyrinth formicarium with physical microclimate gradients
+ *   (humidity, temperature, light) and ZERO hardcoded room labels.
+ * - Mobile Queen self-selecting her royal chamber via local humidity/darkness/quorum.
+ * - Brood thermal & humidity translocation (eggs/larvae -> humid; pupae -> warm/drier).
+ * - Dry granary seed storage, wet-seed evacuation/spoilage, seed milling + husks,
+ *   drinking water hydration, and necrophoresis/trash export to the bright Outworld.
+ * - Full legacy support for excavatable subterranean colonies, castes, and intruders.
  */
 export class AntColonyWorld {
   config: WorldConfig;
@@ -45,18 +50,20 @@ export class AntColonyWorld {
   totalDelivered = 0;
   cellsDug = 0;
   hatchedCount = 0;
+  broodMoved = 0;
+  trashExported = 0;
   intrudersDefeated = 0;
   trophallaxisEvents = 0;
   recentAlarmMemory = 0;
   nestX: number;
   nestY: number;
   nestRadius = 8.5;
-  currentPreset: PresetId = 'subterranean_colony';
+  currentPreset: PresetId = 'messor_formicarium';
 
   constructor(
     config: Partial<WorldConfig> = {},
     brain: AntBrain = new BiologicalBrain(),
-    initialPreset: PresetId = 'subterranean_colony',
+    initialPreset: PresetId = 'messor_formicarium',
   ) {
     this.config = { ...DEFAULT_WORLD_CONFIG, ...config };
     this.grid = new EnvironmentGrid(this.config.width, this.config.height);
@@ -72,6 +79,7 @@ export class AntColonyWorld {
       energy: 1,
       layCooldown: 30,
       eggsLaid: 0,
+      isRelocating: false,
     };
 
     this.loadPreset(initialPreset);
@@ -105,14 +113,19 @@ export class AntColonyWorld {
     this.totalDelivered = 0;
     this.cellsDug = 0;
     this.hatchedCount = 0;
+    this.broodMoved = 0;
+    this.trashExported = 0;
     this.intrudersDefeated = 0;
     this.trophallaxisEvents = 0;
     this.recentAlarmMemory = 0;
+    this.nestRadius = 8.5;
 
     const w = this.config.width;
     const h = this.config.height;
 
-    if (preset === 'subterranean_colony') {
+    if (preset === 'messor_formicarium') {
+      this.buildMessorFormicariumPreset(w, h);
+    } else if (preset === 'subterranean_colony') {
       const surfaceY = Math.floor(h * 0.22);
       for (let y = surfaceY; y < h - 1; y++) {
         for (let x = 1; x < w - 1; x++) {
@@ -245,22 +258,30 @@ export class AntColonyWorld {
       this.grid.paintCircleFood(w * 0.5, h * 0.12, 7, 7);
     }
 
-    // Place the Queen at the heart of the nest chamber
+    // Place the Queen at the starting chamber
     this.queen = {
       x: this.nestX,
       y: this.nestY,
-      angle: this.rng.range(0, Math.PI * 2),
+      angle: preset === 'messor_formicarium' ? Math.PI : this.rng.range(0, Math.PI * 2),
       energy: 0.95,
       layCooldown: 40,
       eggsLaid: 0,
+      isRelocating: preset === 'messor_formicarium',
     };
 
-    // Starter nursery brood inside the nest (eggs, hungry larvae, pupae)
+    // Starter brood (eggs, hungry larvae, pupae)
     for (let i = 0; i < 4; i++) this.spawnBroodNearQueen('egg');
     for (let i = 0; i < 5; i++) this.spawnBroodNearQueen('larva');
-    for (let i = 0; i < 3; i++) this.spawnBroodNearQueen('pupa');
+    for (let i = 0; i < 4; i++) this.spawnBroodNearQueen('pupa');
 
+    // Warm up initial HOME pheromone around starting nest/queen
+    if (preset === 'messor_formicarium') {
+      this.grid.depositPheromone('home', this.queen.x, this.queen.y, 0.9);
+    }
     for (let i = 0; i < 35; i++) {
+      if (preset === 'messor_formicarium') {
+        this.grid.depositPheromone('home', this.queen.x, this.queen.y, 0.7);
+      }
       this.grid.stepPheromones(this.config.evaporationRate, this.config.diffusionRate);
     }
 
@@ -271,12 +292,147 @@ export class AntColonyWorld {
     this.rebuildSpatialHash();
   }
 
-  spawnAntAtNest(casteOverride?: AntCaste): AntAgent | null {
+  /**
+   * Builds a realistic pre-carved Ytong/acrylic formicarium labyrinth (left)
+   * connected by a narrow tube to a bright dry Outworld foraging arena (right).
+   *
+   * ZERO hardcoded Terrain.Nest tiles or chamber tags exist: the Messor barbarus
+   * colony organically selects where to house the Queen, eggs/larvae, pupae,
+   * dry seed granaries, drinking water trips, and outworld refuse middens
+   * purely from local humidity, temperature, light, and pheromone cues.
+   */
+  private buildMessorFormicariumPreset(w: number, h: number): void {
+    // 1. Solid carved plaster/acrylic formicarium block on the left (x: 2..140)
+    this.grid.paintRectTerrain(1, 1, 141, h - 2, Terrain.Wall);
+
+    // 2. Carve 7 interconnected organic chambers + entrance vestibule (all pure Floor!)
+    const chambers = [
+      { x: 26, y: 98, rx: 16, ry: 15 }, // Deep bottom-left (near hydration sponge -> dark & humid)
+      { x: 28, y: 52, rx: 14, ry: 13 }, // Mid-left (humid nursery candidate)
+      { x: 66, y: 26, rx: 16, ry: 12 }, // Top-mid (near heat cable -> dark & warm incubator)
+      { x: 68, y: 68, rx: 14, ry: 12 }, // Central crossroads chamber
+      { x: 72, y: 106, rx: 15, ry: 11 }, // Bottom-mid transition chamber
+      { x: 114, y: 34, rx: 15, ry: 13 }, // Upper-right (dark & dry granary candidate)
+      { x: 114, y: 98, rx: 15, ry: 13 }, // Lower-right (dark & dry granary candidate)
+      { x: 119, y: 66, rx: 11, ry: 9 }, // Entrance vestibule
+    ];
+
+    for (const c of chambers) {
+      this.carveOval(c.x, c.y, c.rx, c.ry);
+    }
+
+    // 3. Carve smooth labyrinth corridors connecting chambers + single entrance tube to Outworld
+    const links: Array<[number, number, number, number, number]> = [
+      [126, 66, 150, 66, 3.0], // Narrow entrance tube to bright Outworld
+      [119, 66, 114, 34, 3.0], // Vestibule <-> Upper-right dry chamber
+      [119, 66, 114, 98, 3.0], // Vestibule <-> Lower-right dry chamber
+      [119, 66, 68, 68, 3.2], // Vestibule <-> Central hub
+      [114, 34, 66, 26, 3.0], // Upper-right <-> Warm top incubator
+      [66, 26, 68, 68, 3.0], // Warm incubator <-> Central hub
+      [66, 26, 28, 52, 3.0], // Warm incubator <-> Mid-left chamber
+      [68, 68, 28, 52, 3.2], // Central hub <-> Mid-left chamber
+      [68, 68, 72, 106, 3.0], // Central hub <-> Bottom-mid chamber
+      [28, 52, 26, 98, 3.4], // Mid-left <-> Deep humid chamber
+      [72, 106, 26, 98, 3.2], // Bottom-mid <-> Deep humid chamber
+      [72, 106, 114, 98, 3.0], // Bottom-mid <-> Lower-right dry chamber
+    ];
+
+    for (const [x0, y0, x1, y1, r] of links) {
+      this.carveCorridor(x0, y0, x1, y1, r);
+    }
+
+    // 4. Physical microclimate emitters (Ytong moisture sponge, heat cable, bright Outworld lamp)
+    this.grid.hasMicroclimate = true;
+    this.grid.ambientHumidity = 0.2;
+    this.grid.ambientTemp = 0.28; // ~23.4°C ambient
+    this.grid.ambientLight = 0.08; // Covered acrylic/red-filter dark interior
+    this.grid.humidity.fill(0.2);
+    this.grid.temperature.fill(0.28);
+    this.grid.light.fill(0.08);
+
+    // Hydration sponge embedded in left wall next to Chamber A/B
+    this.grid.paintCircleHumiditySource(8, 98, 14, 1.0);
+    this.grid.paintCircleHumiditySource(10, 74, 9, 0.92);
+
+    // Gentle heat mat/cable embedded in top wall above Chamber C (~29-31°C)
+    this.grid.paintCircleHeatSource(66, 6, 13, 1.0);
+    this.grid.paintCircleHeatSource(66, 14, 8, 0.92);
+
+    // Bright daylight Outworld (x: 145..w-2) + subtle light spill at entrance tube
+    for (let y = 1; y < h - 1; y++) {
+      for (let x = 145; x < w - 1; x++) {
+        this.grid.lightSource[y * w + x] = 0.96;
+      }
+    }
+    for (let y = 63; y <= 69; y++) {
+      for (let x = 141; x <= 144; x++) {
+        this.grid.lightSource[y * w + x] = 0.55;
+      }
+    }
+
+    // Establish steady-state physical humidity, temperature, and light gradients on frame 0
+    this.grid.stepMicroclimate(320, false);
+
+    // 5. Outworld seed dishes (harvestable food) & drinking water tube
+    this.grid.paintCircleFood(172, 34, 8.5, 9);
+    this.grid.paintCircleFood(174, 98, 8.5, 9);
+    this.grid.paintCircleWater(182, 66, 4.6);
+
+    // 6. Start the newly introduced colony in the entrance vestibule (NOT in the humid chamber!)
+    //    Watch them explore and organically relocate Queen, eggs/larvae, pupae, seeds & trash!
+    this.nestX = 117;
+    this.nestY = 66;
+    this.nestRadius = 7.2;
+  }
+
+  private carveOval(cx: number, cy: number, rx: number, ry: number): void {
+    const minX = Math.max(3, Math.floor(cx - rx));
+    const maxX = Math.min(this.config.width - 3, Math.ceil(cx + rx));
+    const minY = Math.max(3, Math.floor(cy - ry));
+    const maxY = Math.min(this.config.height - 3, Math.ceil(cy + ry));
+    const invRx2 = 1 / (rx * rx);
+    const invRy2 = 1 / (ry * ry);
+
+    for (let y = minY; y <= maxY; y++) {
+      const dy = y - cy;
+      for (let x = minX; x <= maxX; x++) {
+        const dx = x - cx;
+        if (dx * dx * invRx2 + dy * dy * invRy2 <= 1) {
+          this.grid.setCellTerrain(x, y, Terrain.Floor);
+        }
+      }
+    }
+  }
+
+  private carveCorridor(x0: number, y0: number, x1: number, y1: number, radius: number): void {
+    const dist = Math.hypot(x1 - x0, y1 - y0);
+    const steps = Math.max(2, Math.ceil(dist * 1.5));
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const cx = x0 + (x1 - x0) * t;
+      const cy = y0 + (y1 - y0) * t;
+      this.grid.paintCircleTerrain(cx, cy, radius, Terrain.Floor);
+    }
+  }
+
+  spawnAntAtNest(casteOverride?: AntCaste, spawnX?: number, spawnY?: number): AntAgent | null {
     if (this.ants.length >= this.config.maxAnts) return null;
-    const angle = this.rng.range(0, Math.PI * 2);
-    const dist = this.rng.range(1.2, this.nestRadius * 0.78);
-    const x = this.nestX + Math.cos(angle) * dist;
-    const y = this.nestY + Math.sin(angle) * dist;
+    const baseX = spawnX ?? this.queen.x;
+    const baseY = spawnY ?? this.queen.y;
+
+    let x = baseX;
+    let y = baseY;
+    for (let tries = 0; tries < 8; tries++) {
+      const angle = this.rng.range(0, Math.PI * 2);
+      const dist = this.rng.range(1.0, Math.min(6.0, this.nestRadius * 0.72));
+      const tx = baseX + Math.cos(angle) * dist;
+      const ty = baseY + Math.sin(angle) * dist;
+      if (!this.grid.isSolid(tx, ty)) {
+        x = tx;
+        y = ty;
+        break;
+      }
+    }
 
     // Adaptive soldier ratio: rises when colony recently experienced alarm
     const soldierProb = this.recentAlarmMemory > 0.2 ? 0.36 : 0.16;
@@ -292,8 +448,10 @@ export class AntColonyWorld {
       hp: maxHp,
       maxHp,
       energy: this.rng.range(0.78, 1.0),
+      hydration: this.rng.range(0.76, 1.0),
       cargo: 'none',
       carryingFood: false,
+      carriedBrood: null,
       stepsSinceNest: 0,
       stepsSinceFood: 9999,
       stepsSinceDig: 9999,
@@ -314,12 +472,23 @@ export class AntColonyWorld {
   }
 
   spawnBroodNearQueen(stage: BroodEntity['stage'] = 'egg'): BroodEntity {
-    const a = this.rng.range(0, Math.PI * 2);
-    const d = this.rng.range(2.2, this.nestRadius * 0.65);
+    let bx = this.queen.x;
+    let by = this.queen.y;
+    for (let tries = 0; tries < 8; tries++) {
+      const a = this.rng.range(0, Math.PI * 2);
+      const d = this.rng.range(1.8, Math.min(5.2, this.nestRadius * 0.65));
+      const tx = this.queen.x + Math.cos(a) * d;
+      const ty = this.queen.y + Math.sin(a) * d;
+      if (!this.grid.isSolid(tx, ty)) {
+        bx = tx;
+        by = ty;
+        break;
+      }
+    }
     const item: BroodEntity = {
       id: this.nextBroodId++,
-      x: this.queen.x + Math.cos(a) * d,
-      y: this.queen.y + Math.sin(a) * d,
+      x: bx,
+      y: by,
       stage,
       age: 0,
       fedProgress: stage === 'pupa' ? 3 : 0,
@@ -356,7 +525,7 @@ export class AntColonyWorld {
     this.recentAlarmMemory *= 0.996;
     this.rebuildSpatialHash();
 
-    // 1. Queen & Brood lifecycle
+    // 1. Queen & Brood lifecycle (including autonomous chamber selection in microclimate mode)
     this.stepQueenAndBrood();
 
     // 2. Predatory intruders
@@ -366,6 +535,7 @@ export class AntColonyWorld {
     const maxTurn = this.config.maxTurnRate;
     const baseSpeed = this.config.antSpeed;
     const digReach = this.config.antennaReach * 0.88;
+    const hasMicro = this.grid.hasMicroclimate;
 
     for (let i = this.ants.length - 1; i >= 0; i--) {
       const ant = this.ants[i];
@@ -394,6 +564,11 @@ export class AntColonyWorld {
         const dmg = ant.caste === 'soldier' ? 2.4 : 0.65;
         nearIntruder.hp -= dmg;
         this.recentAlarmMemory = Math.min(1, this.recentAlarmMemory + 0.08);
+      }
+
+      // Local effector: drink water
+      if (action.drinkWater && this.grid.hasWaterAt(ant.x, ant.y)) {
+        ant.hydration = Math.min(1, ant.hydration + 0.35);
       }
 
       // Local effector: feed hungry larva underfoot
@@ -441,12 +616,26 @@ export class AntColonyWorld {
         ant.angle = this.wrapAngle(ant.angle + (this.rng.next() < 0.5 ? 1.15 : -1.15));
       }
 
-      // Local effector: pickup food / debris or drop cargo
+      // Local effector: pickup food / stored seed / brood / debris, store seed, or drop cargo
       if (action.pickupFood && ant.cargo === 'none') {
         if (this.grid.takeFoodAt(ant.x, ant.y)) {
           ant.cargo = 'food';
           ant.carryingFood = true;
           ant.stepsSinceFood = 0;
+        }
+      } else if (action.pickupStoredSeed && ant.cargo === 'none') {
+        if (this.grid.takeStoredSeedAt(ant.x, ant.y)) {
+          ant.cargo = 'food';
+          ant.carryingFood = true;
+          ant.stepsSinceFood = 0;
+        }
+      } else if (action.pickupBrood && ant.cargo === 'none') {
+        const picked = this.takeMisplacedBroodNear(ant.x, ant.y, 2.8);
+        if (picked) {
+          ant.carriedBrood = picked;
+          ant.cargo = picked.stage;
+          ant.carryingFood = false;
+          ant.stepsSinceDig = 0;
         }
       } else if (action.pickupDebris && ant.cargo === 'none') {
         if (this.grid.takeDebrisAt(ant.x, ant.y)) {
@@ -454,8 +643,22 @@ export class AntColonyWorld {
           ant.carryingFood = false;
           ant.stepsSinceDig = 0;
         }
+      } else if (action.storeSeed && ant.cargo === 'food') {
+        if (this.grid.storeSeedAt(ant.x, ant.y)) {
+          this.totalDelivered += 1;
+          ant.energy = Math.min(1, ant.energy + 0.32);
+          ant.stepsSinceNest = 0;
+          ant.cargo = 'none';
+          ant.carryingFood = false;
+        }
       } else if (action.dropCargo && ant.cargo !== 'none') {
-        if (ant.cargo === 'food') {
+        if (ant.carriedBrood) {
+          ant.carriedBrood.x = ant.x;
+          ant.carriedBrood.y = ant.y;
+          this.brood.push(ant.carriedBrood);
+          ant.carriedBrood = null;
+          this.broodMoved++;
+        } else if (ant.cargo === 'food') {
           if (this.grid.isNest(ant.x, ant.y)) {
             this.colonyFood += 1;
             this.totalDelivered += 1;
@@ -466,10 +669,32 @@ export class AntColonyWorld {
             this.grid.dropFoodAt(ant.x, ant.y);
           }
         } else {
-          this.grid.dropDebrisAt(ant.x, ant.y);
+          if (this.grid.dropDebrisAt(ant.x, ant.y) && hasMicro && this.grid.sampleLight(ant.x, ant.y) > 0.52) {
+            this.trashExported++;
+          }
         }
         ant.cargo = 'none';
         ant.carryingFood = false;
+      }
+
+      // Messor barbarus seed milling ("ant bread"): workers mill stored dry seeds
+      // into edible colony food and leave seed husks (debris) for cleaners to export!
+      if (
+        hasMicro &&
+        ant.cargo === 'none' &&
+        ant.caste === 'worker' &&
+        this.colonyFood < 22 &&
+        this.grid.getStoredSeedAt(ant.x, ant.y) >= 1 &&
+        this.rng.next() < 0.045
+      ) {
+        if (this.grid.takeStoredSeedAt(ant.x, ant.y)) {
+          this.colonyFood += 2;
+          ant.energy = Math.min(1, ant.energy + 0.22);
+          this.queen.energy = Math.min(1, this.queen.energy + 0.05);
+          if (this.rng.next() < 0.5) {
+            this.grid.dropDebrisAt(ant.x, ant.y);
+          }
+        }
       }
 
       // Local effector: pheromone secretion
@@ -480,18 +705,37 @@ export class AntColonyWorld {
         }
       }
 
-      // Local effector: trophallaxis
-      if (action.shareEnergy && neighbor && ant.energy > 0.65 && neighbor.energy < 0.55) {
-        const transfer = Math.min(0.14, (ant.energy - neighbor.energy) * 0.35);
-        if (transfer > 0.02) {
-          ant.energy -= transfer;
-          neighbor.energy = Math.min(1, neighbor.energy + transfer);
+      // Local effector: trophallaxis (food energy & water hydration sharing)
+      if (action.shareEnergy && neighbor) {
+        let shared = false;
+        if (ant.energy > 0.65 && neighbor.energy < 0.55) {
+          const transfer = Math.min(0.14, (ant.energy - neighbor.energy) * 0.35);
+          if (transfer > 0.02) {
+            ant.energy -= transfer;
+            neighbor.energy = Math.min(1, neighbor.energy + transfer);
+            shared = true;
+          }
+        }
+        if (ant.hydration > 0.68 && neighbor.hydration < 0.55) {
+          const hTransfer = Math.min(0.16, (ant.hydration - neighbor.hydration) * 0.35);
+          if (hTransfer > 0.02) {
+            ant.hydration -= hTransfer;
+            neighbor.hydration = Math.min(1, neighbor.hydration + hTransfer);
+            shared = true;
+          }
+        }
+        if (shared) {
           this.trophallaxisEvents++;
         }
       }
 
       // Update internal proprioception
-      if (this.grid.isNest(ant.x, ant.y)) {
+      const nearQueenCore =
+        hasMicro &&
+        Math.hypot(ant.x - this.queen.x, ant.y - this.queen.y) < 10 &&
+        this.grid.sampleLight(ant.x, ant.y) < 0.3;
+
+      if (this.grid.isNest(ant.x, ant.y) || nearQueenCore) {
         ant.stepsSinceNest = 0;
         ant.energy = Math.min(1, ant.energy + 0.008);
         ant.hp = Math.min(ant.maxHp, ant.hp + 0.02);
@@ -500,18 +744,32 @@ export class AntColonyWorld {
         ant.energy = Math.max(0.12, ant.energy - 0.00032 * (0.5 + speedFactor * 0.5));
       }
 
+      if (hasMicro) {
+        const localHum = this.grid.sampleHumidity(ant.x, ant.y);
+        ant.hydration = Math.max(0.15, ant.hydration - 0.00024 * (1.2 - localHum));
+      }
+
       ant.stepsSinceFood =
         ant.cargo === 'food' ? ant.stepsSinceFood + 1 : Math.min(9999, ant.stepsSinceFood + 1);
       ant.stepsSinceDig =
-        ant.cargo === 'dirt' || ant.cargo === 'debris'
+        ant.cargo === 'dirt' ||
+        ant.cargo === 'debris' ||
+        ant.cargo === 'egg' ||
+        ant.cargo === 'larva' ||
+        ant.cargo === 'pupa'
           ? ant.stepsSinceDig + 1
           : Math.min(9999, ant.stepsSinceDig + 1);
 
-      // Combat mortality or natural senescence -> drops a refuse/corpse grain
+      // Combat mortality or natural senescence -> drops a refuse/corpse grain (safely drops brood!)
       const diedFromCombat = ant.hp <= 0;
       const diedFromAge = ant.age >= ant.maxAge && this.ants.length > 35;
       if (diedFromCombat || diedFromAge) {
-        if (ant.cargo === 'food') {
+        if (ant.carriedBrood) {
+          ant.carriedBrood.x = ant.x;
+          ant.carriedBrood.y = ant.y;
+          this.brood.push(ant.carriedBrood);
+          ant.carriedBrood = null;
+        } else if (ant.cargo === 'food') {
           this.grid.dropFoodAt(ant.x, ant.y);
         }
         this.grid.dropDebrisAt(ant.x, ant.y);
@@ -529,14 +787,97 @@ export class AntColonyWorld {
       }
     }
 
-    // 5. Advance pheromone diffusion & evaporation
+    // 5. Advance pheromone diffusion & evaporation + periodic microclimate relaxation
     this.grid.stepPheromones(this.config.evaporationRate, this.config.diffusionRate);
+    if (hasMicro && this.tickCount % 8 === 0) {
+      this.grid.stepMicroclimate(1, true);
+    }
   }
 
   private stepQueenAndBrood(): void {
-    // Queen gently turns in the heart of the nest and radiates strong HOME odor
-    this.queen.angle = this.wrapAngle(this.queen.angle + (this.rng.next() - 0.5) * 0.06);
-    this.grid.depositPheromone('home', this.queen.x, this.queen.y, 0.5);
+    const hasMicro = this.grid.hasMicroclimate;
+
+    if (hasMicro) {
+      const qHum = this.grid.sampleHumidity(this.queen.x, this.queen.y);
+      const qTemp = this.grid.sampleTemperature(this.queen.x, this.queen.y);
+      const qLight = this.grid.sampleLight(this.queen.x, this.queen.y);
+      const qOpen = this.grid.countOpenNeighbors(this.queen.x, this.queen.y);
+
+      // Messor barbarus Queen seeks dark (< 28% light), humid (>= 56% RH), mild-temp chamber
+      const isComfortable = qLight < 0.28 && qHum >= 0.56 && qTemp <= 0.72 && qOpen >= 4;
+
+      if (isComfortable) {
+        this.queen.isRelocating = false;
+        this.queen.angle = this.wrapAngle(this.queen.angle + (this.rng.next() - 0.5) * 0.05);
+        this.nestX = this.queen.x;
+        this.nestY = this.queen.y;
+        // Radiate strong HOME odor from the dynamically chosen royal chamber
+        this.grid.depositPheromone('home', this.queen.x, this.queen.y, 0.92);
+        this.grid.depositPheromone('home', this.queen.x + 2, this.queen.y, 0.55);
+        this.grid.depositPheromone('home', this.queen.x - 2, this.queen.y, 0.55);
+        this.grid.depositPheromone('home', this.queen.x, this.queen.y + 2, 0.55);
+        this.grid.depositPheromone('home', this.queen.x, this.queen.y - 2, 0.55);
+      } else {
+        this.queen.isRelocating = true;
+        // Local 7-ray microclimate sensing (no global coordinates!)
+        const offsets = [-1.25, -0.78, -0.38, 0, 0.38, 0.78, 1.25];
+        const reach = 4.6;
+        let bestOffset = 0;
+        let bestScore = -1e9;
+        let foundOpen = false;
+
+        for (let k = 0; k < offsets.length; k++) {
+          const off = offsets[k];
+          const sx = this.queen.x + Math.cos(this.queen.angle + off) * reach;
+          const sy = this.queen.y + Math.sin(this.queen.angle + off) * reach;
+          if (this.grid.isSolid(sx, sy)) continue;
+          foundOpen = true;
+
+          const sh = this.grid.sampleHumidity(sx, sy);
+          const st = this.grid.sampleTemperature(sx, sy);
+          const sl = this.grid.sampleLight(sx, sy);
+          const so = this.grid.countOpenNeighbors(sx, sy);
+
+          // Strong attraction uphill on humidity + darkness, avoiding overheating & dead ends
+          const forwardMomentum = off === 0 ? 0.012 : 0;
+          const score =
+            sh * 2.2 +
+            (1 - sl) * 1.1 -
+            Math.max(0, st - 0.65) * 0.9 +
+            so * 0.03 +
+            forwardMomentum +
+            (this.rng.next() - 0.5) * 0.035;
+
+          if (score > bestScore) {
+            bestScore = score;
+            bestOffset = off;
+          }
+        }
+
+        if (foundOpen) {
+          this.queen.angle = this.wrapAngle(this.queen.angle + bestOffset * 0.42);
+        } else {
+          this.queen.angle = this.wrapAngle(this.queen.angle + (this.rng.next() < 0.5 ? 1.4 : -1.4));
+        }
+
+        const nx = this.queen.x + Math.cos(this.queen.angle) * 0.32;
+        const ny = this.queen.y + Math.sin(this.queen.angle) * 0.32;
+        if (!this.grid.isSolid(nx, ny)) {
+          this.queen.x = nx;
+          this.queen.y = ny;
+          this.nestX = nx;
+          this.nestY = ny;
+        } else {
+          this.queen.angle = this.wrapAngle(this.queen.angle + (this.rng.next() < 0.5 ? 1.15 : -1.15));
+        }
+        this.grid.depositPheromone('home', this.queen.x, this.queen.y, 0.48);
+      }
+    } else {
+      // Classic presets: Queen gently turns in the heart of the nest and radiates HOME odor
+      this.queen.isRelocating = false;
+      this.queen.angle = this.wrapAngle(this.queen.angle + (this.rng.next() - 0.5) * 0.06);
+      this.grid.depositPheromone('home', this.queen.x, this.queen.y, 0.5);
+    }
 
     if (this.queen.energy < 0.85 && this.colonyFood >= 1) {
       this.colonyFood -= 1;
@@ -546,6 +887,7 @@ export class AntColonyWorld {
     if (this.queen.layCooldown > 0) {
       this.queen.layCooldown--;
     } else if (
+      !this.queen.isRelocating &&
       this.queen.energy >= 0.45 &&
       this.colonyFood >= this.config.eggFoodCost &&
       this.ants.length + this.brood.length < this.config.maxAnts &&
@@ -561,7 +903,10 @@ export class AntColonyWorld {
     // Advance brood metamorphosis
     for (let i = this.brood.length - 1; i >= 0; i--) {
       const b = this.brood[i];
-      b.age++;
+      const tempBonus = hasMicro && b.stage === 'pupa'
+        ? 0.75 + this.grid.sampleTemperature(b.x, b.y) * 0.9
+        : 1;
+      b.age += tempBonus;
 
       if (b.stage === 'egg') {
         if (b.age >= 110) {
@@ -583,7 +928,7 @@ export class AntColonyWorld {
       } else if (b.stage === 'pupa') {
         if (b.age >= 135) {
           this.brood.splice(i, 1);
-          const hatched = this.spawnAntAtNest();
+          const hatched = this.spawnAntAtNest(undefined, b.x, b.y);
           if (hatched) {
             this.hatchedCount++;
           }
@@ -632,6 +977,44 @@ export class AntColonyWorld {
         }
       }
     }
+  }
+
+  private isBroodMisplaced(b: BroodEntity): boolean {
+    if (!this.grid.hasMicroclimate) return false;
+    const h = this.grid.sampleHumidity(b.x, b.y);
+    const t = this.grid.sampleTemperature(b.x, b.y);
+    const l = this.grid.sampleLight(b.x, b.y);
+    if (b.stage === 'pupa') {
+      return l > 0.30 || t < 0.48 || h > 0.64;
+    }
+    return l > 0.30 || h < 0.50 || t > 0.76;
+  }
+
+  private hasMisplacedBroodNear(x: number, y: number, radius: number): boolean {
+    if (!this.grid.hasMicroclimate || this.brood.length === 0) return false;
+    const r2 = radius * radius;
+    for (let i = 0; i < this.brood.length; i++) {
+      const b = this.brood[i];
+      const dx = b.x - x;
+      const dy = b.y - y;
+      if (dx * dx + dy * dy <= r2 && this.isBroodMisplaced(b)) return true;
+    }
+    return false;
+  }
+
+  private takeMisplacedBroodNear(x: number, y: number, radius: number): BroodEntity | null {
+    if (!this.grid.hasMicroclimate || this.brood.length === 0) return null;
+    const r2 = radius * radius;
+    for (let i = 0; i < this.brood.length; i++) {
+      const b = this.brood[i];
+      const dx = b.x - x;
+      const dy = b.y - y;
+      if (dx * dx + dy * dy <= r2 && this.isBroodMisplaced(b)) {
+        this.brood.splice(i, 1);
+        return b;
+      }
+    }
+    return null;
   }
 
   private findNearestIntruder(x: number, y: number, radius: number): IntruderEntity | null {
@@ -706,9 +1089,15 @@ export class AntColonyWorld {
       alarm: this.grid.samplePheromone('alarm', ant.x, ant.y),
       dig: this.grid.samplePheromone('dig', ant.x, ant.y),
       brood: this.grid.samplePheromone('brood', ant.x, ant.y),
+      humidity: this.grid.sampleHumidity(ant.x, ant.y),
+      temperature: this.grid.sampleTemperature(ant.x, ant.y),
+      light: this.grid.sampleLight(ant.x, ant.y),
       hasFood: this.grid.getFoodAt(ant.x, ant.y) >= 1,
+      hasStoredSeed: this.grid.getStoredSeedAt(ant.x, ant.y) >= 1,
+      hasWater: this.grid.hasWaterAt(ant.x, ant.y),
       hasDebris: this.grid.getDebrisAt(ant.x, ant.y) >= 1,
       hasHungryBrood: this.hasBroodNear(ant.x, ant.y, 2.4),
+      hasMisplacedBrood: this.hasMisplacedBroodNear(ant.x, ant.y, 2.5),
       isNest: this.grid.isNest(ant.x, ant.y),
       openNeighbors: this.grid.countOpenNeighbors(ant.x, ant.y),
     };
@@ -720,6 +1109,7 @@ export class AntColonyWorld {
           otherCarryingFood: neighbor.cargo === 'food',
           otherCargo: neighbor.cargo,
           otherEnergy: neighbor.energy,
+          otherHydration: neighbor.hydration,
           otherState: neighbor.state,
         }
       : {
@@ -728,6 +1118,7 @@ export class AntColonyWorld {
           otherCarryingFood: false,
           otherCargo: 'none' as const,
           otherEnergy: 0,
+          otherHydration: 0,
           otherState: null,
         };
 
@@ -739,6 +1130,7 @@ export class AntColonyWorld {
         caste: ant.caste,
         hp: ant.hp / ant.maxHp,
         energy: ant.energy,
+        hydration: ant.hydration,
         cargo: ant.cargo,
         carryingFood: ant.cargo === 'food',
         stepsSinceNest: ant.stepsSinceNest,
@@ -791,12 +1183,14 @@ export class AntColonyWorld {
       switch (ant.state) {
         case 'exploring':
         case 'resting':
+        case 'drinking':
           exploringCount++;
           break;
         case 'following_food':
           followingCount++;
           break;
         case 'returning_home':
+        case 'storing_seed':
           returningCount++;
           break;
         case 'digging':
@@ -807,6 +1201,7 @@ export class AntColonyWorld {
           carryingDirtCount++;
           break;
         case 'nursing':
+        case 'moving_brood':
           nursingCount++;
           break;
         case 'defending':
@@ -828,6 +1223,10 @@ export class AntColonyWorld {
       else pupaCount++;
     }
 
+    const qHum = this.grid.sampleHumidity(this.queen.x, this.queen.y);
+    const qTemp = this.grid.sampleTemperature(this.queen.x, this.queen.y);
+    const qLight = this.grid.sampleLight(this.queen.x, this.queen.y);
+
     return {
       tick: this.tickCount,
       antCount: this.ants.length,
@@ -838,13 +1237,19 @@ export class AntColonyWorld {
       larvaCount,
       pupaCount,
       hatchedCount: this.hatchedCount,
+      broodMoved: this.broodMoved,
       intruderCount: this.intruders.length,
       intrudersDefeated: this.intrudersDefeated,
       colonyFood: this.colonyFood,
+      storedSeeds: this.grid.totalStoredSeeds(),
       totalDelivered: this.totalDelivered,
       foodRemaining: this.grid.totalFoodRemaining(),
       cellsDug: this.cellsDug,
       debrisCount: this.grid.totalDebrisCount(),
+      trashExported: this.trashExported,
+      queenHumidity: qHum,
+      queenTempC: 20 + qTemp * 12,
+      queenLight: qLight,
       carryingCount,
       exploringCount,
       followingCount,
@@ -861,6 +1266,10 @@ export class AntColonyWorld {
   private sampleAntenna(x: number, y: number): AntennaReading {
     const isDirt = this.grid.isDirt(x, y);
     const blocked = this.grid.isSolid(x, y);
+    const humidity = this.grid.sampleHumidity(x, y);
+    const temperature = this.grid.sampleTemperature(x, y);
+    const light = this.grid.sampleLight(x, y);
+
     if (blocked) {
       return {
         home: 0,
@@ -868,9 +1277,14 @@ export class AntColonyWorld {
         alarm: 0,
         dig: 0,
         brood: 0,
+        humidity,
+        temperature,
+        light,
         blocked: true,
         isDirt,
         hasFood: false,
+        hasStoredSeed: false,
+        hasWater: false,
         hasDebris: false,
         hasBrood: false,
         hasIntruder: false,
@@ -884,9 +1298,14 @@ export class AntColonyWorld {
       alarm: this.grid.samplePheromoneSmooth('alarm', x, y),
       dig: this.grid.samplePheromoneSmooth('dig', x, y),
       brood: this.grid.samplePheromoneSmooth('brood', x, y),
+      humidity,
+      temperature,
+      light,
       blocked: false,
       isDirt: false,
       hasFood: this.grid.getFoodAt(x, y) >= 1,
+      hasStoredSeed: this.grid.getStoredSeedAt(x, y) >= 1,
+      hasWater: this.grid.hasWaterAt(x, y),
       hasDebris: this.grid.getDebrisAt(x, y) >= 1,
       hasBrood: this.hasBroodNear(x, y, 2.2),
       hasIntruder: this.findNearestIntruder(x, y, 3.0) !== null,

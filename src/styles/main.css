@@ -332,6 +332,22 @@ body {
   background: var(--accent-green);
 }
 
+.dot-water {
+  background: #38bdf8;
+}
+
+.dot-humidity {
+  background: #2563eb;
+}
+
+.dot-heat {
+  background: #f97316;
+}
+
+.dot-light {
+  background: #fde047;
+}
+
 .dot-dirt {
   background: #8b5e3c;
 }
@@ -455,6 +471,22 @@ body {
   background: var(--accent-green);
 }
 
+.swatch-seed-stored {
+  background: #e5b94c;
+}
+
+.swatch-water {
+  background: #38bdf8;
+}
+
+.swatch-humidity {
+  background: #2563eb;
+}
+
+.swatch-heat {
+  background: #f97316;
+}
+
 .swatch-alarm {
   background: var(--accent-alarm);
 }
@@ -544,7 +576,8 @@ body {
   color: var(--text-primary);
 }
 
-.state-tag[data-state='returning_home'] {
+.state-tag[data-state='returning_home'],
+.state-tag[data-state='storing_seed'] {
   color: var(--accent-green);
   border-color: rgba(140, 201, 82, 0.4);
 }
@@ -554,13 +587,20 @@ body {
   border-color: rgba(223, 154, 59, 0.45);
 }
 
+.state-tag[data-state='drinking'] {
+  color: var(--accent-home);
+  border-color: rgba(71, 181, 230, 0.45);
+}
+
 .state-tag[data-state='digging'],
-.state-tag[data-state='carrying_dirt'] {
+.state-tag[data-state='carrying_dirt'],
+.state-tag[data-state='cleaning'] {
   color: var(--accent-dig);
   border-color: rgba(52, 211, 153, 0.45);
 }
 
-.state-tag[data-state='nursing'] {
+.state-tag[data-state='nursing'],
+.state-tag[data-state='moving_brood'] {
   color: var(--accent-brood);
   border-color: rgba(243, 210, 162, 0.45);
 }

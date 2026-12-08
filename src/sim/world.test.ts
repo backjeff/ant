@@ -7,8 +7,12 @@ function noopAction(stateLabel: AntAction['stateLabel'] = 'exploring'): AntActio
     turnDelta: 0,
     speedFactor: 0.5,
     pickupFood: false,
+    pickupStoredSeed: false,
+    storeSeed: false,
     pickupDebris: false,
+    pickupBrood: false,
     dropCargo: false,
+    drinkWater: false,
     dig: false,
     feedBrood: false,
     attack: false,
@@ -20,7 +24,7 @@ function noopAction(stateLabel: AntAction['stateLabel'] = 'exploring'): AntActio
   };
 }
 
-describe('AntColonyWorld biological simulation (v0.3)', () => {
+describe('AntColonyWorld biological simulation (v0.6)', () => {
   it('enforces strict local sensory isolation in AntBrain inputs', () => {
     let seenInput: SensorInput | null = null;
     const spyBrain: AntBrain = {
@@ -31,7 +35,7 @@ describe('AntColonyWorld biological simulation (v0.3)', () => {
       },
     };
 
-    const world = new AntColonyWorld({ initialAnts: 5, seed: 101 }, spyBrain, 'subterranean_colony');
+    const world = new AntColonyWorld({ initialAnts: 5, seed: 101 }, spyBrain, 'messor_formicarium');
     world.tick();
 
     expect(seenInput).not.toBeNull();
@@ -43,11 +47,14 @@ describe('AntColonyWorld biological simulation (v0.3)', () => {
     expect(['worker', 'soldier']).toContain(seenInput!.internal.caste);
     expect(typeof seenInput!.antennae.center.hasIntruder).toBe('boolean');
     expect(typeof seenInput!.underfoot.hasHungryBrood).toBe('boolean');
+    expect(typeof seenInput!.underfoot.humidity).toBe('number');
+    expect(typeof seenInput!.underfoot.temperature).toBe('number');
+    expect(typeof seenInput!.underfoot.light).toBe('number');
   });
 
   it('is 100% deterministic for identical seeds', () => {
-    const a = new AntColonyWorld({ initialAnts: 60, seed: 777 }, undefined, 'subterranean_colony');
-    const b = new AntColonyWorld({ initialAnts: 60, seed: 777 }, undefined, 'subterranean_colony');
+    const a = new AntColonyWorld({ initialAnts: 60, seed: 777 }, undefined, 'messor_formicarium');
+    const b = new AntColonyWorld({ initialAnts: 60, seed: 777 }, undefined, 'messor_formicarium');
 
     for (let i = 0; i < 120; i++) {
       a.tick();
@@ -57,7 +64,30 @@ describe('AntColonyWorld biological simulation (v0.3)', () => {
     expect(a.getTelemetry()).toEqual(b.getTelemetry());
     expect(a.ants[0].x).toBe(b.ants[0].x);
     expect(a.ants[0].y).toBe(b.ants[0].y);
+    expect(a.queen.x).toBe(b.queen.x);
+    expect(a.queen.y).toBe(b.queen.y);
     expect(a.brood.length).toBe(b.brood.length);
+  });
+
+  it('emergently zones Messor barbarus Queen (dark+humid), brood, and dry seed granaries in messor_formicarium', () => {
+    const world = new AntColonyWorld({ initialAnts: 220, seed: 42019 }, undefined, 'messor_formicarium');
+    const startQueenHum = world.grid.sampleHumidity(world.queen.x, world.queen.y);
+    const initialFood = world.grid.totalFoodRemaining();
+
+    for (let i = 0; i < 1200; i++) {
+      world.tick();
+    }
+
+    const telemetry = world.getTelemetry();
+    // Queen autonomously migrated uphill into a darker, significantly more humid chamber
+    expect(telemetry.queenLight).toBeLessThan(0.30);
+    expect(telemetry.queenHumidity).toBeGreaterThan(startQueenHum + 0.12);
+    expect(telemetry.queenHumidity).toBeGreaterThan(0.50);
+    // Workers foraged seeds from the bright Outworld and stored them inside dark dry granary chambers
+    expect(telemetry.foodRemaining).toBeLessThan(initialFood);
+    expect(telemetry.storedSeeds).toBeGreaterThan(5);
+    // Nurses actively relocated brood along local microclimate gradients
+    expect(telemetry.broodMoved).toBeGreaterThan(0);
   });
 
   it('exhibits emergent foraging and food delivery in open_meadow without global coordinates', () => {

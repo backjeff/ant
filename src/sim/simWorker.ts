@@ -5,7 +5,17 @@ import { buildWorldSnapshot, type WorldSnapshot } from './snapshot.ts';
 import { Terrain, type PresetId, type WorldConfig } from './types.ts';
 import { AntColonyWorld } from './world.ts';
 
-export type SimToolAction = 'food' | 'dirt' | 'wall' | 'intruder' | 'alarm' | 'erase';
+export type SimToolAction =
+  | 'food'
+  | 'water'
+  | 'humidity'
+  | 'heat'
+  | 'light'
+  | 'dirt'
+  | 'wall'
+  | 'intruder'
+  | 'alarm'
+  | 'erase';
 
 export type SimWorkerRequest =
   | { type: 'setRunning'; running: boolean }
@@ -25,7 +35,7 @@ export type SimWorkerResponse = {
 
 const bioBrain = new BiologicalBrain();
 let neuralBrain = NeuralBrain.createRandom(new SeededRng(42019));
-const world = new AntColonyWorld({}, bioBrain, 'subterranean_colony');
+const world = new AntColonyWorld({}, bioBrain, 'messor_formicarium');
 
 let isRunning = true;
 let stepsPerFrame = 1;
@@ -85,6 +95,17 @@ self.onmessage = (event: MessageEvent<SimWorkerRequest>) => {
     case 'applyTool':
       if (req.tool === 'food') {
         world.grid.paintCircleFood(req.x, req.y, 6.5, 8);
+      } else if (req.tool === 'water') {
+        world.grid.paintCircleWater(req.x, req.y, 4.5);
+      } else if (req.tool === 'humidity') {
+        world.grid.paintCircleHumiditySource(req.x, req.y, 8.5, 1.0);
+        world.grid.stepMicroclimate(18, false);
+      } else if (req.tool === 'heat') {
+        world.grid.paintCircleHeatSource(req.x, req.y, 8.5, 1.0);
+        world.grid.stepMicroclimate(18, false);
+      } else if (req.tool === 'light') {
+        world.grid.paintCircleLightSource(req.x, req.y, 9.5, 0.96);
+        world.grid.stepMicroclimate(12, false);
       } else if (req.tool === 'dirt') {
         world.grid.paintCircleTerrain(req.x, req.y, 6.0, Terrain.Dirt, 2);
       } else if (req.tool === 'wall') {
@@ -94,7 +115,10 @@ self.onmessage = (event: MessageEvent<SimWorkerRequest>) => {
       } else if (req.tool === 'alarm') {
         world.grid.paintCircleAlarm(req.x, req.y, 7.5);
       } else if (req.tool === 'erase') {
-        world.grid.eraseCircle(req.x, req.y, 7.0);
+        world.grid.eraseCircle(req.x, req.y, 7.5);
+        if (world.grid.hasMicroclimate) {
+          world.grid.stepMicroclimate(14, false);
+        }
       }
       break;
 

@@ -10,9 +10,9 @@
     <link rel="manifest" href="./manifest.webmanifest" />
     <meta
       name="description"
-      content="Formicarium — Simulação biológica offline (PWA) de formigueiro com Rainha, cria, castas, túneis escaváveis, cérebro neural e neuroevolução em Web Workers."
+      content="Formicarium — Simulação biológica offline (PWA) de Messor barbarus em labirinto com microclima real (umidade, calor, luz), celeiros secos, cria, castas e neuroevolução."
     />
-    <title>Formicarium — Colônia Autônoma &amp; Neuroevolução</title>
+    <title>Formicarium — Messor barbarus &amp; Labirinto Microclimático</title>
   </head>
   <body>
     <div id="app" class="app-shell">
@@ -22,7 +22,7 @@
           <div>
             <h1 class="brand-title">Formicarium</h1>
             <p class="brand-sub">
-              <strong id="active-brain-label" class="accent-amber">Biológico v0.3</strong>
+              <strong id="active-brain-label" class="accent-amber">Messor barbarus v0.6</strong>
               · <span id="perf-badge" class="mono">Worker · 60 FPS</span>
             </p>
           </div>
@@ -30,7 +30,7 @@
 
         <div class="telemetry-strip" aria-label="Telemetria da colônia">
           <div class="metric">
-            <span class="metric-label">Colônia (O/S)</span>
+            <span class="metric-label">Colônia (O/M)</span>
             <strong id="metric-ants" class="metric-value">0</strong>
           </div>
           <div class="metric">
@@ -38,12 +38,12 @@
             <strong id="metric-brood" class="metric-value accent-brood">0</strong>
           </div>
           <div class="metric">
-            <span class="metric-label">Entregues</span>
-            <strong id="metric-delivered" class="metric-value accent-amber">0</strong>
+            <span class="metric-label">Celeiro</span>
+            <strong id="metric-seeds" class="metric-value accent-amber">0</strong>
           </div>
           <div class="metric">
-            <span class="metric-label">Escavadas</span>
-            <strong id="metric-dug" class="metric-value accent-dig">0</strong>
+            <span class="metric-label">Rainha</span>
+            <strong id="metric-queen-climate" class="metric-value accent-home">0% · 24°C</strong>
           </div>
           <div class="metric">
             <span class="metric-label">Ticks</span>
@@ -72,13 +72,25 @@
                 <span class="dot dot-neutral"></span>Inspecionar
               </button>
               <button id="tool-food" class="tool-btn" data-tool="food" type="button">
-                <span class="dot dot-food"></span>Comida
+                <span class="dot dot-food"></span>Sementes
+              </button>
+              <button id="tool-water" class="tool-btn" data-tool="water" type="button">
+                <span class="dot dot-water"></span>Água
+              </button>
+              <button id="tool-humidity" class="tool-btn" data-tool="humidity" type="button">
+                <span class="dot dot-humidity"></span>Umidade
+              </button>
+              <button id="tool-heat" class="tool-btn" data-tool="heat" type="button">
+                <span class="dot dot-heat"></span>Calor
+              </button>
+              <button id="tool-light" class="tool-btn" data-tool="light" type="button">
+                <span class="dot dot-light"></span>Luz
               </button>
               <button id="tool-dirt" class="tool-btn" data-tool="dirt" type="button">
                 <span class="dot dot-dirt"></span>Terra
               </button>
               <button id="tool-wall" class="tool-btn" data-tool="wall" type="button">
-                <span class="dot dot-wall"></span>Rocha
+                <span class="dot dot-wall"></span>Parede
               </button>
               <button id="tool-intruder" class="tool-btn" data-tool="intruder" type="button">
                 <span class="dot dot-intruder"></span>Intruso
@@ -94,6 +106,7 @@
             <div class="preset-group">
               <label for="preset-select" class="sr-only">Cenário</label>
               <select id="preset-select" class="select-input">
+                <option value="messor_formicarium" selected>Formicário Labirinto (Messor barbarus)</option>
                 <option value="subterranean_colony">Subterrâneo Escavável</option>
                 <option value="open_meadow">Campo Aberto</option>
                 <option value="double_bridge">Ponte Dupla (Caminho Curto vs Longo)</option>
@@ -105,12 +118,13 @@
           <div class="canvas-frame">
             <canvas id="colony-canvas" aria-label="Simulação interativa do formigueiro"></canvas>
             <div class="canvas-legend" aria-hidden="true">
-              <span><i class="swatch swatch-home"></i>Casa</span>
-              <span><i class="swatch swatch-food"></i>Comida</span>
-              <span><i class="swatch swatch-dig"></i>Escavação</span>
+              <span><i class="swatch swatch-seed-stored"></i>Celeiro Seco</span>
+              <span><i class="swatch swatch-water"></i>Água</span>
               <span><i class="swatch swatch-brood"></i>Cria</span>
-              <span><i class="swatch swatch-dirt"></i>Terra</span>
-              <span><i class="swatch swatch-alarm"></i>Alarme / Intruso</span>
+              <span><i class="swatch swatch-home"></i>Casa</span>
+              <span><i class="swatch swatch-food"></i>Trilha</span>
+              <span><i class="swatch swatch-humidity"></i>Umidade</span>
+              <span><i class="swatch swatch-heat"></i>Calor</span>
             </div>
           </div>
         </section>
@@ -142,9 +156,21 @@
 
             <section class="panel-section">
               <div class="section-head">
-                <h2>Camadas Visuais</h2>
+                <h2>Camadas Visuais &amp; Microclima</h2>
               </div>
               <div class="toggle-list">
+                <label class="toggle-row">
+                  <input id="layer-humidity" type="checkbox" checked />
+                  <span>Mapa de Umidade (% UR)</span>
+                </label>
+                <label class="toggle-row">
+                  <input id="layer-temperature" type="checkbox" checked />
+                  <span>Mapa Térmico (°C)</span>
+                </label>
+                <label class="toggle-row">
+                  <input id="layer-light" type="checkbox" />
+                  <span>Mapa de Luz (Outworld)</span>
+                </label>
                 <label class="toggle-row">
                   <input id="layer-home" type="checkbox" checked />
                   <span>Trilha de Casa (HOME)</span>
@@ -204,9 +230,9 @@
                 <label class="slider-field">
                   <span class="slider-meta">
                     <span>População inicial</span>
-                    <output id="val-pop" class="mono">240</output>
+                    <output id="val-pop" class="mono">220</output>
                   </span>
-                  <input id="param-pop" type="range" min="40" max="480" step="20" value="240" />
+                  <input id="param-pop" type="range" min="40" max="480" step="20" value="220" />
                 </label>
               </div>
             </section>
@@ -214,20 +240,24 @@
             <section class="panel-section panel-footer">
               <div class="behavior-breakdown">
                 <div class="breakdown-row">
-                  <span>Forrageando / Trilha</span>
+                  <span>Forrageando / Celeiro</span>
                   <strong id="stat-foraging" class="mono accent-amber">0</strong>
                 </div>
                 <div class="breakdown-row">
-                  <span>Escavando / Terra</span>
-                  <strong id="stat-digging" class="mono accent-dig">0</strong>
+                  <span>Cuidando / Movendo Cria</span>
+                  <strong id="stat-nursing" class="mono accent-brood">0</strong>
                 </div>
                 <div class="breakdown-row">
-                  <span>Nutrindo cria</span>
-                  <strong id="stat-nursing" class="mono accent-brood">0</strong>
+                  <span>Limpeza / Lixo Outworld</span>
+                  <strong id="stat-cleaning" class="mono accent-dig">0 / 0</strong>
                 </div>
                 <div class="breakdown-row">
                   <span>Defesa / Alarme</span>
                   <strong id="stat-defending" class="mono accent-alarm">0</strong>
+                </div>
+                <div class="breakdown-row">
+                  <span>Entregas / Escavadas</span>
+                  <strong id="stat-delivered-dug" class="mono">0 / 0</strong>
                 </div>
                 <div class="breakdown-row">
                   <span>Nascidas / Intrusos abatidos</span>

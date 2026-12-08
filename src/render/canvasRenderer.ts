@@ -1,4 +1,4 @@
-import { ANT_PACK_STRIDE, STATE_TO_CODE, type WorldSnapshot } from '../sim/snapshot.ts';
+import { ANT_PACK_STRIDE, CARGO_TO_CODE, STATE_TO_CODE, type WorldSnapshot } from '../sim/snapshot.ts';
 import { Terrain, type AntAgent, type BroodEntity, type IntruderEntity, type QueenEntity } from '../sim/types.ts';
 import type { AntColonyWorld } from '../sim/world.ts';
 
@@ -8,6 +8,9 @@ export interface RenderLayers {
   showDigPheromone: boolean;
   showBroodPheromone: boolean;
   showAlarmPheromone: boolean;
+  showHumidity: boolean;
+  showTemperature: boolean;
+  showLight: boolean;
   showAntSensors: boolean;
 }
 
@@ -19,9 +22,11 @@ export interface BrushPreview {
 }
 
 /**
- * High-DPI Canvas 2D renderer for the digital formicarium (v0.5).
+ * High-DPI Canvas 2D renderer for the digital formicarium (v0.6).
  * Supports both direct `AntColonyWorld` rendering and zero-jank
- * transferable `WorldSnapshot` frames streamed from `simWorker.ts`.
+ * transferable `WorldSnapshot` frames streamed from `simWorker.ts`,
+ * plus physical microclimate overlays (humidity, temperature, light),
+ * dry seed granaries, and freshwater drinking pools.
  */
 export class FormicariumRenderer {
   private readonly canvas: HTMLCanvasElement;
@@ -104,7 +109,13 @@ export class FormicariumRenderer {
       snap.terrain,
       snap.soil,
       snap.food,
+      snap.storedSeeds,
+      snap.water,
       snap.debris,
+      snap.humidity,
+      snap.temperature,
+      snap.light,
+      snap.hasMicroclimate,
       snap.home,
       snap.foodPheromone,
       snap.digPheromone,
@@ -126,7 +137,9 @@ export class FormicariumRenderer {
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(this.fieldCanvas, 0, 0, displayW, displayH);
 
-    this.drawNestRimCoords(ctx, snap.nestX, snap.nestY, snap.nestRadius);
+    if (!snap.hasMicroclimate) {
+      this.drawNestRimCoords(ctx, snap.nestX, snap.nestY, snap.nestRadius);
+    }
 
     for (let i = 0; i < snap.brood.length; i++) {
       this.drawBrood(ctx, snap.brood[i]);
@@ -179,7 +192,13 @@ export class FormicariumRenderer {
       g.terrain,
       g.soil,
       g.food,
+      g.storedSeeds,
+      g.water,
       g.debris,
+      g.humidity,
+      g.temperature,
+      g.light,
+      g.hasMicroclimate,
       g.home,
       g.foodPheromone,
       g.digPheromone,
@@ -201,7 +220,9 @@ export class FormicariumRenderer {
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(this.fieldCanvas, 0, 0, displayW, displayH);
 
-    this.drawNestRimCoords(ctx, world.nestX, world.nestY, world.nestRadius);
+    if (!g.hasMicroclimate) {
+      this.drawNestRimCoords(ctx, world.nestX, world.nestY, world.nestRadius);
+    }
 
     for (let i = 0; i < world.brood.length; i++) {
       this.drawBrood(ctx, world.brood[i]);
@@ -219,15 +240,13 @@ export class FormicariumRenderer {
       if (ant.id === selectedAntId) {
         selectedAnt = ant;
       }
-      const cargoCode =
-        ant.cargo === 'food' ? 1 : ant.cargo === 'dirt' ? 2 : ant.cargo === 'debris' ? 3 : 0;
       this.drawPackedAnt(
         ctx,
         ant.x,
         ant.y,
         ant.angle,
         ant.caste === 'soldier',
-        cargoCode,
+        CARGO_TO_CODE[ant.cargo],
         STATE_TO_CODE[ant.state],
         ant.id === selectedAntId,
       );
@@ -253,7 +272,13 @@ export class FormicariumRenderer {
     terrain: Uint8Array,
     soil: Float32Array,
     food: Float32Array,
+    storedSeeds: Float32Array,
+    water: Float32Array,
     debris: Float32Array,
+    humidity: Float32Array,
+    temperature: Float32Array,
+    light: Float32Array,
+    hasMicroclimate: boolean,
     home: Float32Array,
     foodP: Float32Array,
     digP: Float32Array,
@@ -274,6 +299,9 @@ export class FormicariumRenderer {
     const showDig = layers.showDigPheromone;
     const showBrood = layers.showBroodPheromone;
     const showAlarm = layers.showAlarmPheromone;
+    const showHumidity = layers.showHumidity && hasMicroclimate;
+    const showTemperature = layers.showTemperature && hasMicroclimate;
+    const showLight = layers.showLight && hasMicroclimate;
 
     const wallKind = Terrain.Wall;
     const nestKind = Terrain.Nest;
@@ -297,9 +325,43 @@ export class FormicariumRenderer {
           if (topOpen || leftOpen) bevel += 14;
           if (bottomOpen) bevel -= 10;
 
-          pixels[p] = clampByte(66 + grain * 1.3 + bevel);
-          pixels[p + 1] = clampByte(63 + grain * 1.2 + bevel);
-          pixels[p + 2] = clampByte(60 + grain * 1.1 + bevel);
+          let wr = 66 + grain * 1.3 + bevel;
+          let wg = 63 + grain * 1.2 + bevel;
+          let wb = 60 + grain * 1.1 + bevel;
+
+          if (hasMicroclimate) {
+            // Subtle porous plaster/Ytong dampness & warmth cues on walls
+            const hum = humidity[idx];
+            if (hum > 0.45) {
+              const damp = (hum - 0.45) * 1.1;
+              wr -= damp * 14;
+              wg += damp * 4;
+              wb += damp * 22;
+            }
+            const temp = temperature[idx];
+            if (temp > 0.52) {
+              const hot = (temp - 0.52) * 1.2;
+              wr += hot * 24;
+              wg += hot * 6;
+              wb -= hot * 8;
+            }
+            if (showHumidity && hum > 0.28) {
+              const hInt = Math.min(1, (hum - 0.28) / 0.72);
+              wr -= hInt * 12;
+              wg += hInt * 32;
+              wb += hInt * 68;
+            }
+            if (showTemperature && temp > 0.38) {
+              const tInt = Math.min(1, (temp - 0.38) / 0.62);
+              wr += tInt * 72;
+              wg += tInt * 18;
+              wb -= tInt * 14;
+            }
+          }
+
+          pixels[p] = clampByte(wr);
+          pixels[p + 1] = clampByte(wg);
+          pixels[p + 2] = clampByte(wb);
           pixels[p + 3] = 255;
           continue;
         }
@@ -351,6 +413,46 @@ export class FormicariumRenderer {
         let g = 23 + grain * 0.85;
         let b = 19 + grain * 0.7;
 
+        // Subtle natural daylight contrast between bright Outworld and dark covered labyrinth
+        if (hasMicroclimate) {
+          const lum = light[idx];
+          if (lum > 0.22) {
+            const glow = Math.min(1, (lum - 0.22) / 0.78);
+            r += glow * 26;
+            g += glow * 22;
+            b += glow * 14;
+          }
+
+          if (showHumidity && humidity[idx] > 0.26) {
+            const hInt = Math.min(1, (humidity[idx] - 0.26) / 0.74);
+            r += hInt * 6;
+            g += hInt * 54;
+            b += hInt * 108;
+          }
+
+          if (showTemperature && temperature[idx] > 0.36) {
+            const tInt = Math.min(1, (temperature[idx] - 0.36) / 0.64);
+            r += tInt * 116;
+            g += tInt * 36;
+            b += tInt * 6;
+          }
+
+          if (showLight && lum > 0.25) {
+            const lInt = Math.min(1, (lum - 0.25) / 0.75);
+            r += lInt * 48;
+            g += lInt * 44;
+            b += lInt * 18;
+          }
+        }
+
+        // Freshwater drinking pool
+        const waterAmt = water[idx];
+        if (waterAmt > 0.2) {
+          r = r * 0.22 + 34 + grain * 0.4;
+          g = g * 0.22 + 132 + grain * 0.6;
+          b = b * 0.22 + 188 + grain * 0.8;
+        }
+
         const deb = debris[idx];
         if (deb > 0.1) {
           const dNorm = Math.min(1, deb / 5);
@@ -396,6 +498,19 @@ export class FormicariumRenderer {
           r += intensity * 210;
           g += intensity * 36;
           b += intensity * 28;
+        }
+
+        // Dry granary stored seeds (warm golden wheat-amber piles)
+        const seedAmt = storedSeeds[idx];
+        if (seedAmt > 0.05) {
+          const sNorm = Math.min(1, seedAmt / 8);
+          const blend = 0.55 + 0.45 * sNorm;
+          const sr = 204 + 42 * sNorm + grain;
+          const sg = 160 + 44 * sNorm + grain * 0.8;
+          const sb = 64 + 22 * sNorm;
+          r = r * (1 - blend) + sr * blend;
+          g = g * (1 - blend) + sg * blend;
+          b = b * (1 - blend) + sb * blend;
         }
 
         const foodAmt = food[idx];
@@ -481,6 +596,18 @@ export class FormicariumRenderer {
 
     ctx.save();
     ctx.translate(px, py);
+
+    // Subtle visual ring while the Queen is actively scouting for a better chamber
+    if (q.isRelocating) {
+      ctx.beginPath();
+      ctx.arc(0, 0, len * 1.65, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(223, 154, 59, 0.55)';
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([3, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
     ctx.rotate(q.angle);
 
     // Shadow
@@ -611,17 +738,20 @@ export class FormicariumRenderer {
     let bodyColor = isSoldier ? '#d98c5f' : '#d6c3a5';
     let gasterColor = isSoldier ? '#7c3f23' : '#9b7b58';
 
-    // State codes match STATE_TO_CODE (7=defending, 9=alarmed, 6=nursing, 3=digging)
+    // State codes match STATE_TO_CODE (7=defending, 9=alarmed, 6=nursing, 11=moving_brood, 10=storing_seed, 12=drinking, 3=digging)
     if (stateCode === 7) {
       bodyColor = '#fb923c';
       gasterColor = '#b91c1c';
     } else if (stateCode === 9) {
       bodyColor = '#f87171';
       gasterColor = '#dc2626';
-    } else if (stateCode === 6) {
+    } else if (stateCode === 6 || stateCode === 11) {
       bodyColor = '#f5e1be';
       gasterColor = '#b79263';
-    } else if (cargoCode === 1) {
+    } else if (stateCode === 12) {
+      bodyColor = '#bae6fd';
+      gasterColor = '#0284c7';
+    } else if (cargoCode === 1 || stateCode === 10) {
       bodyColor = '#f4d38c';
       gasterColor = '#c98a32';
     } else if (stateCode === 3 || cargoCode === 2) {
@@ -673,10 +803,27 @@ export class FormicariumRenderer {
     }
 
     if (cargoCode !== 0) {
-      ctx.fillStyle = cargoCode === 1 ? '#9be15d' : cargoCode === 2 ? '#d49a62' : '#d6c7b2';
-      ctx.beginPath();
-      ctx.arc(bodyLen * 1.05, 0, Math.max(1.5, bodyLen * 0.36), 0, Math.PI * 2);
-      ctx.fill();
+      if (cargoCode === 4 || cargoCode === 5 || cargoCode === 6) {
+        // Carried egg / larva / pupa in mandibles
+        ctx.fillStyle = cargoCode === 4 ? '#faf6ed' : cargoCode === 5 ? '#fde6b8' : '#c89b62';
+        ctx.beginPath();
+        ctx.ellipse(
+          bodyLen * 1.08,
+          0,
+          Math.max(1.4, bodyLen * 0.34),
+          Math.max(1.9, bodyLen * 0.46),
+          0,
+          0,
+          Math.PI * 2,
+        );
+        ctx.fill();
+      } else {
+        ctx.fillStyle =
+          cargoCode === 1 ? '#e5c158' : cargoCode === 2 ? '#d49a62' : '#c7b8a3';
+        ctx.beginPath();
+        ctx.arc(bodyLen * 1.05, 0, Math.max(1.5, bodyLen * 0.36), 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     ctx.restore();
@@ -739,8 +886,12 @@ export class FormicariumRenderer {
         dotColor = '#d49a62';
       } else if (tip.reading?.blocked) {
         dotColor = '#ef4444';
+      } else if (tip.reading?.hasWater) {
+        dotColor = '#38bdf8';
       } else if (tip.reading?.hasFood) {
         dotColor = '#84cc16';
+      } else if (tip.reading?.hasStoredSeed) {
+        dotColor = '#e5b94c';
       } else if (tip.reading?.hasBrood) {
         dotColor = '#fde6b8';
       } else if (tip.reading?.isNest) {

@@ -22,6 +22,9 @@ export const STATE_TO_CODE: Record<AntBehaviorState, number> = {
   defending: 7,
   resting: 8,
   alarmed: 9,
+  storing_seed: 10,
+  moving_brood: 11,
+  drinking: 12,
 };
 
 export const CARGO_TO_CODE: Record<CargoKind, number> = {
@@ -29,6 +32,9 @@ export const CARGO_TO_CODE: Record<CargoKind, number> = {
   food: 1,
   dirt: 2,
   debris: 3,
+  egg: 4,
+  larva: 5,
+  pupa: 6,
 };
 
 /**
@@ -41,12 +47,18 @@ export interface WorldSnapshot {
   readonly nestX: number;
   readonly nestY: number;
   readonly nestRadius: number;
+  readonly hasMicroclimate: boolean;
   readonly antennaReach: number;
   readonly antennaAngle: number;
   readonly terrain: Uint8Array;
   readonly soil: Float32Array;
   readonly food: Float32Array;
+  readonly storedSeeds: Float32Array;
+  readonly water: Float32Array;
   readonly debris: Float32Array;
+  readonly humidity: Float32Array;
+  readonly temperature: Float32Array;
+  readonly light: Float32Array;
   readonly home: Float32Array;
   readonly foodPheromone: Float32Array;
   readonly digPheromone: Float32Array;
@@ -73,7 +85,12 @@ export function buildWorldSnapshot(
   const terrain = new Uint8Array(g.terrain);
   const soil = new Float32Array(g.soil);
   const food = new Float32Array(g.food);
+  const storedSeeds = new Float32Array(g.storedSeeds);
+  const water = new Float32Array(g.water);
   const debris = new Float32Array(g.debris);
+  const humidity = new Float32Array(g.humidity);
+  const temperature = new Float32Array(g.temperature);
+  const light = new Float32Array(g.light);
   const home = new Float32Array(g.home);
   const foodPheromone = new Float32Array(g.foodPheromone);
   const digPheromone = new Float32Array(g.digPheromone);
@@ -109,12 +126,18 @@ export function buildWorldSnapshot(
     nestX: world.nestX,
     nestY: world.nestY,
     nestRadius: world.nestRadius,
+    hasMicroclimate: g.hasMicroclimate,
     antennaReach: world.config.antennaReach,
     antennaAngle: world.config.antennaAngle,
     terrain,
     soil,
     food,
+    storedSeeds,
+    water,
     debris,
+    humidity,
+    temperature,
+    light,
     home,
     foodPheromone,
     digPheromone,
@@ -135,7 +158,12 @@ export function buildWorldSnapshot(
     terrain.buffer,
     soil.buffer,
     food.buffer,
+    storedSeeds.buffer,
+    water.buffer,
     debris.buffer,
+    humidity.buffer,
+    temperature.buffer,
+    light.buffer,
     home.buffer,
     foodPheromone.buffer,
     digPheromone.buffer,

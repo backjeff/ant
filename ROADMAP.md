@@ -38,3 +38,12 @@ Plano evolutivo do **Formicarium**, ordenado para que cada fase construa a base 
   * **PWA offline-first** (`manifest.webmanifest`, `sw.js`, ícone SVG e botão de instalação na tela inicial) + layout mobile touch-first.
   * **Deploy automatizado no GitHub Pages** via GitHub Actions (`.github/workflows/deploy-pages.yml`).
   * *(Futuro opcional para 10.000+ formigas)* Aceleração de feromônios em **WebGPU** ou núcleo em **Rust/WASM** preservando a interface em TypeScript.
+
+## Fase 6 — Formicário Labirinto *Messor barbarus* & Microclima Real *(Concluída — v0.6)*
+* **Objetivo:** simular a auto-organização espacial de câmaras em um formicário de labirinto pré-construído (Ytong/acrílico + Arena Externa) inspirada na biologia real de ***Messor barbarus*** (formiga colheitadeira), sem nenhum rótulo fixo de sala.
+* **Entregas:**
+  * **3 campos físicos de microclima** com solver físico Gauss-Seidel SOR: **umidade relativa (`% UR`)**, **temperatura (`20°C–32°C`)** e **luminosidade (`Outworld` claro vs. labirinto escuro)**.
+  * **Cenário padrão `Formicário Labirinto (Messor barbarus)`** com 7 câmaras conectadas, esponja de hidratação, cabo térmico, Arena Externa clara, pratos de sementes e bebedouro — com **zero células `Terrain.Nest` fixas**.
+  * **Rainha móvel** que avalia umidade, escuridão e temperatura localmente e migra por conta própria até a câmara real ideal, irradiando `HOME` dali.
+  * **Zoneamento emergente de cria e recursos:** ovos/larvas levados a câmaras escuras e úmidas; pupas movidas para câmaras quentes e moderadamente secas (acelerando a metamorfose); **celeiros secos de sementes** (`< 44% UR`) com evacuação de sementes úmidas, deterioração por mofo (`> 62% UR`), moagem em pão de formiga + cascas; hidratação por água/trofalaxia e **necroforese** levando lixo para a Arena Externa clara e seca.
+  * **Novos pincéis e mapas de calor interativos:** pincéis de **Água**, **Umidade**, **Calor** e **Luz**, camadas visuais de microclima e telemetria de Celeiro e clima da Rainha.
