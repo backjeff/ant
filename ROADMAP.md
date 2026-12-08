@@ -9,7 +9,7 @@ Plano evolutivo do **Formicarium**, ordenado para que cada fase construa a base 
 * 3 canais de feromônio em *double-buffer* (`HOME`, `FOOD`, `ALARM`), grade espacial `O(1)` e trofalaxia por contato.
 * Cérebro reativo biológico (antenas Braitenberg + FSM + variação individual de limiares), 3 cenários e inspetor individual em tempo real.
 
-## Fase 2 — Terreno Escavável e Estigmergia Arquitetônica *(Em progresso — v0.2)*
+## Fase 2 — Terreno Escavável e Estigmergia Arquitetônica *(Concluída — v0.2)*
 * **Objetivo:** enriquecer o ambiente físico antes de adicionar castas especializadas ou treinar modelos de ML.
 * **Entregas:**
   * Células de **terra escavável** (com compactação), **rocha impenetrável** e **detritos/terra solta**.
@@ -17,7 +17,7 @@ Plano evolutivo do **Formicarium**, ordenado para que cada fase construa a base 
   * Novo canal de feromônio de escavação (`DIG`) para coordenação emergente de túneis e câmaras sem planta baixa central.
   * Novo cenário **Subterrâneo Escavável** + ferramentas de pincel para terra e detritos.
 
-## Fase 3 — Ciclo de Vida, Castas e Divisão Natural de Trabalho *(v0.3)*
+## Fase 3 — Ciclo de Vida, Castas e Divisão Natural de Trabalho *(Próxima — v0.3)*
 * **Objetivo:** dar propósito biológico real às tarefas internas e externas da colônia.
 * **Entregas:**
   * **Rainha e cria** (ovos → larvas → pupas → operárias), com feromônio local de fome da cria (`BROOD`).

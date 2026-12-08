@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
-      content="Formicarium — Simulação biológica offline de formigueiro com agentes autônomos, estigmergia por feromônios e percepção estritamente local."
+      content="Formicarium — Simulação biológica offline de formigueiro com agentes autônomos, túneis escaváveis, estigmergia por feromônios e percepção estritamente local."
     />
     <title>Formicarium — Simulação Biológica de Colônia Autônoma</title>
   </head>
@@ -30,12 +30,12 @@
             <strong id="metric-delivered" class="metric-value accent-amber">0</strong>
           </div>
           <div class="metric">
-            <span class="metric-label">Estoque Ninho</span>
-            <strong id="metric-colony-food" class="metric-value accent-green">0</strong>
+            <span class="metric-label">Escavadas</span>
+            <strong id="metric-dug" class="metric-value accent-dig">0</strong>
           </div>
           <div class="metric">
             <span class="metric-label">No Mapa</span>
-            <strong id="metric-remaining" class="metric-value">0</strong>
+            <strong id="metric-remaining" class="metric-value accent-green">0</strong>
           </div>
           <div class="metric">
             <span class="metric-label">Ticks</span>
@@ -65,8 +65,14 @@
               <button id="tool-food" class="tool-btn" data-tool="food" type="button">
                 <span class="dot dot-food"></span>Comida
               </button>
+              <button id="tool-dirt" class="tool-btn" data-tool="dirt" type="button">
+                <span class="dot dot-dirt"></span>Terra
+              </button>
               <button id="tool-wall" class="tool-btn" data-tool="wall" type="button">
                 <span class="dot dot-wall"></span>Rocha
+              </button>
+              <button id="tool-debris" class="tool-btn" data-tool="debris" type="button">
+                <span class="dot dot-debris"></span>Detritos
               </button>
               <button id="tool-alarm" class="tool-btn" data-tool="alarm" type="button">
                 <span class="dot dot-alarm"></span>Alarme
@@ -79,9 +85,10 @@
             <div class="preset-group">
               <label for="preset-select" class="sr-only">Cenário</label>
               <select id="preset-select" class="select-input">
+                <option value="subterranean_colony">Subterrâneo Escavável</option>
                 <option value="open_meadow">Campo Aberto</option>
                 <option value="double_bridge">Ponte Dupla (Caminho Curto vs Longo)</option>
-                <option value="foraging_rings">Câmara com Portais</option>
+                <option value="foraging_rings">Câmara com Portais (Escavável)</option>
               </select>
             </div>
           </div>
@@ -89,8 +96,10 @@
           <div class="canvas-frame">
             <canvas id="colony-canvas" aria-label="Simulação interativa do formigueiro"></canvas>
             <div class="canvas-legend" aria-hidden="true">
-              <span><i class="swatch swatch-home"></i>Feromônio Casa</span>
-              <span><i class="swatch swatch-food"></i>Feromônio Comida</span>
+              <span><i class="swatch swatch-home"></i>Casa</span>
+              <span><i class="swatch swatch-food"></i>Trilha Comida</span>
+              <span><i class="swatch swatch-dig"></i>Escavação (DIG)</span>
+              <span><i class="swatch swatch-dirt"></i>Terra</span>
               <span><i class="swatch swatch-seed"></i>Alimento</span>
               <span><i class="swatch swatch-alarm"></i>Alarme</span>
             </div>
@@ -123,6 +132,10 @@
               <label class="toggle-row">
                 <input id="layer-food" type="checkbox" checked />
                 <span>Trilha de Comida (FOOD)</span>
+              </label>
+              <label class="toggle-row">
+                <input id="layer-dig" type="checkbox" checked />
+                <span>Feromônio de Escavação (DIG)</span>
               </label>
               <label class="toggle-row">
                 <input id="layer-alarm" type="checkbox" checked />
@@ -213,11 +226,15 @@
                 <strong id="stat-following" class="mono accent-amber">0</strong>
               </div>
               <div class="breakdown-row">
-                <span>Retornando com comida</span>
+                <span>Levando comida</span>
                 <strong id="stat-returning" class="mono accent-green">0</strong>
               </div>
               <div class="breakdown-row">
-                <span>Trofalaxias (contato)</span>
+                <span>Escavando / Terra</span>
+                <strong id="stat-digging" class="mono accent-dig">0</strong>
+              </div>
+              <div class="breakdown-row">
+                <span>Trofalaxias</span>
                 <strong id="stat-trophallaxis" class="mono">0</strong>
               </div>
             </div>

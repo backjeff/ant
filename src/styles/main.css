@@ -15,6 +15,8 @@
   --accent-amber-soft: rgba(223, 154, 59, 0.16);
   --accent-green: #8cc952;
   --accent-home: #47b5e6;
+  --accent-dig: #34d399;
+  --accent-dirt: #c88b55;
   --accent-alarm: #e25347;
 
   --radius-sm: 6px;
@@ -66,6 +68,14 @@ body {
 
 .accent-home {
   color: var(--accent-home);
+}
+
+.accent-dig {
+  color: var(--accent-dig);
+}
+
+.accent-dirt {
+  color: var(--accent-dirt);
 }
 
 .accent-alarm {
@@ -317,8 +327,16 @@ body {
   background: var(--accent-green);
 }
 
+.dot-dirt {
+  background: #8b5e3c;
+}
+
 .dot-wall {
   background: #7c7268;
+}
+
+.dot-debris {
+  background: #c89d66;
 }
 
 .dot-alarm {
@@ -378,9 +396,10 @@ body {
   bottom: 10px;
   display: flex;
   align-items: center;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 12px;
   padding: 5px 10px;
-  background: rgba(19, 17, 15, 0.78);
+  background: rgba(19, 17, 15, 0.8);
   backdrop-filter: blur(6px);
   border: 1px solid rgba(255, 245, 230, 0.08);
   border-radius: var(--radius-sm);
@@ -408,6 +427,14 @@ body {
 
 .swatch-food {
   background: var(--accent-amber);
+}
+
+.swatch-dig {
+  background: var(--accent-dig);
+}
+
+.swatch-dirt {
+  background: #7c5638;
 }
 
 .swatch-seed {
@@ -513,6 +540,12 @@ body {
   border-color: rgba(223, 154, 59, 0.45);
 }
 
+.state-tag[data-state='digging'],
+.state-tag[data-state='carrying_dirt'] {
+  color: var(--accent-dig);
+  border-color: rgba(52, 211, 153, 0.45);
+}
+
 .state-tag[data-state='alarmed'] {
   color: var(--accent-alarm);
   border-color: rgba(226, 83, 71, 0.5);
@@ -590,6 +623,10 @@ body {
 
 .bar-food {
   background: var(--accent-amber);
+}
+
+.bar-dig {
+  background: var(--accent-dig);
 }
 
 .bar-alarm {

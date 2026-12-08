@@ -1,8 +1,14 @@
 import { Terrain, type PheromoneChannel, type TerrainKind } from './types.ts';
 
+export interface ExcavationResult {
+  readonly dugGrain: boolean;
+  readonly cellCleared: boolean;
+}
+
 /**
- * 2D Environment Grid storing terrain, food reserves, and three double-buffered
- * pheromone channels (HOME, FOOD, ALARM) with deterministic diffusion and evaporation.
+ * 2D Environment Grid storing terrain (floor, rock wall, nest, excavatable dirt),
+ * soil compaction, food reserves, loose debris/spoil piles, and four double-buffered
+ * pheromone channels (HOME, FOOD, ALARM, DIG).
  */
 export class EnvironmentGrid {
   readonly width: number;
@@ -10,19 +16,24 @@ export class EnvironmentGrid {
   readonly size: number;
 
   readonly terrain: Uint8Array;
+  readonly soil: Float32Array;
   readonly food: Float32Array;
+  readonly debris: Float32Array;
 
   home: Float32Array;
   foodPheromone: Float32Array;
   alarm: Float32Array;
+  digPheromone: Float32Array;
 
   private homeScratch: Float32Array;
   private foodPheromoneScratch: Float32Array;
   private alarmScratch: Float32Array;
+  private digPheromoneScratch: Float32Array;
 
   /** Cached nest cell indices so nest scent emission is fast and O(nestCells) */
   private nestIndices: number[] = [];
   private alarmActive = false;
+  private digActive = false;
 
   constructor(width: number, height: number) {
     this.width = width;
@@ -30,28 +41,37 @@ export class EnvironmentGrid {
     this.size = width * height;
 
     this.terrain = new Uint8Array(this.size);
+    this.soil = new Float32Array(this.size);
     this.food = new Float32Array(this.size);
+    this.debris = new Float32Array(this.size);
 
     this.home = new Float32Array(this.size);
     this.foodPheromone = new Float32Array(this.size);
     this.alarm = new Float32Array(this.size);
+    this.digPheromone = new Float32Array(this.size);
 
     this.homeScratch = new Float32Array(this.size);
     this.foodPheromoneScratch = new Float32Array(this.size);
     this.alarmScratch = new Float32Array(this.size);
+    this.digPheromoneScratch = new Float32Array(this.size);
   }
 
   clear(): void {
     this.terrain.fill(Terrain.Floor);
+    this.soil.fill(0);
     this.food.fill(0);
+    this.debris.fill(0);
     this.home.fill(0);
     this.foodPheromone.fill(0);
     this.alarm.fill(0);
+    this.digPheromone.fill(0);
     this.homeScratch.fill(0);
     this.foodPheromoneScratch.fill(0);
     this.alarmScratch.fill(0);
+    this.digPheromoneScratch.fill(0);
     this.nestIndices.length = 0;
     this.alarmActive = false;
+    this.digActive = false;
   }
 
   inBounds(x: number, y: number): boolean {
@@ -62,13 +82,28 @@ export class EnvironmentGrid {
     return gy * this.width + gx;
   }
 
-  isWall(x: number, y: number): boolean {
+  /** True for impenetrable rock walls, world boundaries, or unexcavated compact dirt */
+  isSolid(x: number, y: number): boolean {
     const gx = Math.floor(x);
     const gy = Math.floor(y);
     if (gx < 1 || gy < 1 || gx >= this.width - 1 || gy >= this.height - 1) {
       return true;
     }
-    return this.terrain[gy * this.width + gx] === Terrain.Wall;
+    const t = this.terrain[gy * this.width + gx];
+    return t === Terrain.Wall || t === Terrain.Dirt;
+  }
+
+  isWall(x: number, y: number): boolean {
+    return this.isSolid(x, y);
+  }
+
+  isDirt(x: number, y: number): boolean {
+    const gx = Math.floor(x);
+    const gy = Math.floor(y);
+    if (gx < 1 || gy < 1 || gx >= this.width - 1 || gy >= this.height - 1) {
+      return false;
+    }
+    return this.terrain[gy * this.width + gx] === Terrain.Dirt;
   }
 
   isNest(x: number, y: number): boolean {
@@ -76,6 +111,24 @@ export class EnvironmentGrid {
     const gy = Math.floor(y);
     if (gx < 0 || gy < 0 || gx >= this.width || gy >= this.height) return false;
     return this.terrain[gy * this.width + gx] === Terrain.Nest;
+  }
+
+  /**
+   * Local tactile count (0..4) of immediately passable 4-neighbors around (x, y).
+   */
+  countOpenNeighbors(x: number, y: number): number {
+    const gx = Math.floor(x);
+    const gy = Math.floor(y);
+    if (gx < 1 || gy < 1 || gx >= this.width - 1 || gy >= this.height - 1) return 0;
+    const w = this.width;
+    const idx = gy * w + gx;
+    let count = 0;
+    const t = this.terrain;
+    if (t[idx - 1] === Terrain.Floor || t[idx - 1] === Terrain.Nest) count++;
+    if (t[idx + 1] === Terrain.Floor || t[idx + 1] === Terrain.Nest) count++;
+    if (t[idx - w] === Terrain.Floor || t[idx - w] === Terrain.Nest) count++;
+    if (t[idx + w] === Terrain.Floor || t[idx + w] === Terrain.Nest) count++;
+    return count;
   }
 
   getFoodAt(x: number, y: number): number {
@@ -108,20 +161,75 @@ export class EnvironmentGrid {
     }
   }
 
+  getDebrisAt(x: number, y: number): number {
+    const gx = Math.floor(x);
+    const gy = Math.floor(y);
+    if (gx < 0 || gy < 0 || gx >= this.width || gy >= this.height) return 0;
+    return this.debris[gy * this.width + gx];
+  }
+
+  takeDebrisAt(x: number, y: number): boolean {
+    const gx = Math.floor(x);
+    const gy = Math.floor(y);
+    if (gx < 0 || gy < 0 || gx >= this.width || gy >= this.height) return false;
+    const idx = gy * this.width + gx;
+    if (this.debris[idx] >= 1) {
+      this.debris[idx] -= 1;
+      if (this.debris[idx] < 0.01) this.debris[idx] = 0;
+      return true;
+    }
+    return false;
+  }
+
+  dropDebrisAt(x: number, y: number): boolean {
+    const gx = Math.floor(x);
+    const gy = Math.floor(y);
+    if (gx < 1 || gy < 1 || gx >= this.width - 1 || gy >= this.height - 1) return false;
+    const idx = gy * this.width + gx;
+    if (this.terrain[idx] === Terrain.Floor) {
+      this.debris[idx] = Math.min(8, this.debris[idx] + 1);
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Bites into an excavatable Dirt cell at (x, y).
+   * Decrements soil compaction and clears the cell into walkable Floor when depleted.
+   */
+  excavateAt(x: number, y: number, power = 1): ExcavationResult {
+    const gx = Math.floor(x);
+    const gy = Math.floor(y);
+    if (gx < 2 || gy < 2 || gx >= this.width - 2 || gy >= this.height - 2) {
+      return { dugGrain: false, cellCleared: false };
+    }
+    const idx = gy * this.width + gx;
+    if (this.terrain[idx] !== Terrain.Dirt) {
+      return { dugGrain: false, cellCleared: false };
+    }
+
+    this.soil[idx] -= power;
+    if (this.soil[idx] <= 0.01) {
+      this.soil[idx] = 0;
+      this.terrain[idx] = Terrain.Floor;
+      return { dugGrain: true, cellCleared: true };
+    }
+    return { dugGrain: true, cellCleared: false };
+  }
+
   depositPheromone(channel: PheromoneChannel, x: number, y: number, amount: number): void {
     if (amount <= 0) return;
     const gx = Math.floor(x);
     const gy = Math.floor(y);
     if (gx < 1 || gy < 1 || gx >= this.width - 1 || gy >= this.height - 1) return;
     const idx = gy * this.width + gx;
-    if (this.terrain[idx] === Terrain.Wall) return;
+    const t = this.terrain[idx];
+    if (t === Terrain.Wall || t === Terrain.Dirt) return;
 
-    if (channel === 'alarm') {
-      this.alarmActive = true;
-    }
+    if (channel === 'alarm') this.alarmActive = true;
+    if (channel === 'dig') this.digActive = true;
 
     const field = this.getChannelArray(channel);
-    // Asymptotic saturation keeps gradients readable without blowing past 1.0
     const nextVal = field[idx] + amount * (1 - field[idx] * 0.65);
     field[idx] = nextVal > 1 ? 1 : nextVal;
   }
@@ -133,10 +241,6 @@ export class EnvironmentGrid {
     return this.getChannelArray(channel)[gy * this.width + gx];
   }
 
-  /**
-   * Samples a 3x3 local neighborhood average around (x, y) to give antennae
-   * smoother physical chemoreception on discrete cells.
-   */
   samplePheromoneSmooth(channel: PheromoneChannel, x: number, y: number): number {
     const gx = Math.floor(x);
     const gy = Math.floor(y);
@@ -152,17 +256,32 @@ export class EnvironmentGrid {
     );
   }
 
-  setCellTerrain(gx: number, gy: number, kind: TerrainKind): void {
+  setCellTerrain(gx: number, gy: number, kind: TerrainKind, compaction = 2): void {
     if (gx < 0 || gy < 0 || gx >= this.width || gy >= this.height) return;
     const idx = gy * this.width + gx;
     this.terrain[idx] = kind;
     if (kind === Terrain.Wall) {
+      this.soil[idx] = 0;
       this.food[idx] = 0;
+      this.debris[idx] = 0;
       this.home[idx] = 0;
       this.foodPheromone[idx] = 0;
       this.alarm[idx] = 0;
-    } else if (kind === Terrain.Nest) {
+      this.digPheromone[idx] = 0;
+    } else if (kind === Terrain.Dirt) {
+      this.soil[idx] = compaction;
       this.food[idx] = 0;
+      this.debris[idx] = 0;
+      this.home[idx] = 0;
+      this.foodPheromone[idx] = 0;
+      this.alarm[idx] = 0;
+      this.digPheromone[idx] = 0;
+    } else if (kind === Terrain.Nest) {
+      this.soil[idx] = 0;
+      this.food[idx] = 0;
+      this.debris[idx] = 0;
+    } else {
+      this.soil[idx] = 0;
     }
   }
 
@@ -175,7 +294,13 @@ export class EnvironmentGrid {
     }
   }
 
-  paintCircleTerrain(cx: number, cy: number, radius: number, kind: TerrainKind): void {
+  paintCircleTerrain(
+    cx: number,
+    cy: number,
+    radius: number,
+    kind: TerrainKind,
+    compaction = 2,
+  ): void {
     const r2 = radius * radius;
     const minX = Math.max(1, Math.floor(cx - radius));
     const maxX = Math.min(this.width - 2, Math.ceil(cx + radius));
@@ -187,11 +312,10 @@ export class EnvironmentGrid {
       for (let x = minX; x <= maxX; x++) {
         const dx = x - cx;
         if (dx * dx + dy * dy <= r2) {
-          // Never erase the nest with ordinary wall/eraser brush unless explicitly painting nest
           if (kind !== Terrain.Nest && this.terrain[y * this.width + x] === Terrain.Nest) {
             continue;
           }
-          this.setCellTerrain(x, y, kind);
+          this.setCellTerrain(x, y, kind, compaction);
         }
       }
     }
@@ -224,6 +348,27 @@ export class EnvironmentGrid {
     }
   }
 
+  paintCircleDebris(cx: number, cy: number, radius: number, density = 3): void {
+    const r2 = radius * radius;
+    const minX = Math.max(2, Math.floor(cx - radius));
+    const maxX = Math.min(this.width - 3, Math.ceil(cx + radius));
+    const minY = Math.max(2, Math.floor(cy - radius));
+    const maxY = Math.min(this.height - 3, Math.ceil(cy + radius));
+
+    for (let y = minY; y <= maxY; y++) {
+      const dy = y - cy;
+      for (let x = minX; x <= maxX; x++) {
+        const dx = x - cx;
+        if (dx * dx + dy * dy <= r2) {
+          const idx = y * this.width + x;
+          if (this.terrain[idx] === Terrain.Floor) {
+            this.debris[idx] = Math.min(8, Math.max(this.debris[idx], density));
+          }
+        }
+      }
+    }
+  }
+
   eraseCircle(cx: number, cy: number, radius: number): void {
     const r2 = radius * radius;
     const minX = Math.max(1, Math.floor(cx - radius));
@@ -237,11 +382,14 @@ export class EnvironmentGrid {
         const dx = x - cx;
         if (dx * dx + dy * dy <= r2) {
           const idx = y * this.width + x;
-          if (this.terrain[idx] === Terrain.Wall) {
+          if (this.terrain[idx] === Terrain.Wall || this.terrain[idx] === Terrain.Dirt) {
             this.terrain[idx] = Terrain.Floor;
+            this.soil[idx] = 0;
           }
           this.food[idx] = 0;
+          this.debris[idx] = 0;
           this.alarm[idx] = 0;
+          this.digPheromone[idx] = 0;
         }
       }
     }
@@ -260,7 +408,7 @@ export class EnvironmentGrid {
         const dx = x - cx;
         if (dx * dx + dy * dy <= r2) {
           const idx = y * this.width + x;
-          if (this.terrain[idx] !== Terrain.Wall) {
+          if (this.terrain[idx] !== Terrain.Wall && this.terrain[idx] !== Terrain.Dirt) {
             this.alarm[idx] = 1;
             this.alarmActive = true;
           }
@@ -269,9 +417,6 @@ export class EnvironmentGrid {
     }
   }
 
-  /**
-   * Computes total remaining food units on the map.
-   */
   totalFoodRemaining(): number {
     let sum = 0;
     for (let i = 0; i < this.size; i++) {
@@ -280,14 +425,15 @@ export class EnvironmentGrid {
     return Math.round(sum);
   }
 
-  /**
-   * Advances pheromone physics by one tick:
-   * 1. Nest chamber naturally radiates local HOME scent.
-   * 2. Double-buffered 4-neighbor diffusion blocked by walls.
-   * 3. Exponential evaporation (alarm evaporates faster than foraging trails).
-   */
+  totalDebrisCount(): number {
+    let sum = 0;
+    for (let i = 0; i < this.size; i++) {
+      sum += this.debris[i];
+    }
+    return Math.round(sum);
+  }
+
   stepPheromones(evaporationRate: number, diffusionRate: number): void {
-    // Nest cells maintain steady natural colony odor (100% local chemical diffusion)
     for (let i = 0; i < this.nestIndices.length; i++) {
       this.home[this.nestIndices[i]] = 1.0;
     }
@@ -296,7 +442,12 @@ export class EnvironmentGrid {
     const foodKeep = Math.max(0, 1 - evaporationRate * 1.1);
 
     this.diffuseChannel(this.home, this.homeScratch, diffusionRate, homeKeep);
-    this.diffuseChannel(this.foodPheromone, this.foodPheromoneScratch, diffusionRate * 0.85, foodKeep);
+    this.diffuseChannel(
+      this.foodPheromone,
+      this.foodPheromoneScratch,
+      diffusionRate * 0.85,
+      foodKeep,
+    );
 
     let tmp = this.home;
     this.home = this.homeScratch;
@@ -305,6 +456,20 @@ export class EnvironmentGrid {
     tmp = this.foodPheromone;
     this.foodPheromone = this.foodPheromoneScratch;
     this.foodPheromoneScratch = tmp;
+
+    if (this.digActive) {
+      const digKeep = Math.max(0, 1 - Math.min(0.06, evaporationRate * 1.9 + 0.002));
+      const anyDig = this.diffuseChannel(
+        this.digPheromone,
+        this.digPheromoneScratch,
+        diffusionRate * 0.9,
+        digKeep,
+      );
+      tmp = this.digPheromone;
+      this.digPheromone = this.digPheromoneScratch;
+      this.digPheromoneScratch = tmp;
+      this.digActive = anyDig;
+    }
 
     if (this.alarmActive) {
       const alarmKeep = Math.max(0, 1 - Math.min(0.18, evaporationRate * 8 + 0.018));
@@ -331,6 +496,7 @@ export class EnvironmentGrid {
     const h = this.height;
     const terrain = this.terrain;
     const wall = Terrain.Wall;
+    const dirt = Terrain.Dirt;
     const keepSelf = (1 - diffusion) * retention;
     const shareNeighbor = diffusion * 0.25 * retention;
     let hasAny = false;
@@ -339,7 +505,8 @@ export class EnvironmentGrid {
       const row = y * w;
       for (let x = 1; x < w - 1; x++) {
         const idx = row + x;
-        if (terrain[idx] === wall) {
+        const t = terrain[idx];
+        if (t === wall || t === dirt) {
           dst[idx] = 0;
           continue;
         }
@@ -372,6 +539,8 @@ export class EnvironmentGrid {
         return this.foodPheromone;
       case 'alarm':
         return this.alarm;
+      case 'dig':
+        return this.digPheromone;
     }
   }
 }

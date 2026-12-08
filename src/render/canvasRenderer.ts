@@ -4,6 +4,7 @@ import type { AntColonyWorld } from '../sim/world.ts';
 export interface RenderLayers {
   showHomePheromone: boolean;
   showFoodPheromone: boolean;
+  showDigPheromone: boolean;
   showAlarmPheromone: boolean;
   showAntSensors: boolean;
 }
@@ -16,9 +17,9 @@ export interface BrushPreview {
 }
 
 /**
- * High-DPI Canvas 2D renderer for the digital formicarium.
- * Uses an offscreen ImageData buffer for fast, smooth pheromone & terrain rendering,
- * layered beneath crisp articulated vector ants and the selected ant's sensory overlay.
+ * High-DPI Canvas 2D renderer for the digital formicarium (v0.2).
+ * Renders stratified excavatable earth, basalt rock, loose spoil mounds,
+ * 4 pheromone layers, articulated ants with carried food/dirt, and live local sensors.
  */
 export class FormicariumRenderer {
   private readonly canvas: HTMLCanvasElement;
@@ -83,9 +84,6 @@ export class FormicariumRenderer {
     this.scaleY = displayH / this.height;
   }
 
-  /**
-   * Converts client pointer coordinates to simulation world coordinates.
-   */
   clientToWorld(clientX: number, clientY: number): { x: number; y: number } {
     const rect = this.canvas.getBoundingClientRect();
     const relX = (clientX - rect.left) / Math.max(1, rect.width);
@@ -111,14 +109,11 @@ export class FormicariumRenderer {
     const displayW = this.width * this.scaleX;
     const displayH = this.height * this.scaleY;
 
-    // 1. Draw smoothed organic terrain + pheromone buffer
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(this.fieldCanvas, 0, 0, displayW, displayH);
 
-    // 2. Subtle carved nest entrance rim
     this.drawNestRim(ctx, world);
 
-    // 3. Draw every individual ant
     let selectedAnt: AntAgent | null = null;
     for (let i = 0; i < world.ants.length; i++) {
       const ant = world.ants[i];
@@ -128,12 +123,10 @@ export class FormicariumRenderer {
       this.drawAnt(ctx, ant, ant.id === selectedAntId);
     }
 
-    // 4. Draw live local sensory overlay for inspected ant
     if (selectedAnt && layers.showAntSensors) {
       this.drawSensoryOverlay(ctx, world, selectedAnt);
     }
 
-    // 5. Draw interactive brush cursor if hovering canvas
     if (brush) {
       this.drawBrushPreview(ctx, brush);
     }
@@ -147,29 +140,36 @@ export class FormicariumRenderer {
     const h = this.height;
     const pixels = this.fieldPixels;
     const terrain = grid.terrain;
+    const soil = grid.soil;
     const food = grid.food;
+    const debris = grid.debris;
     const home = grid.home;
     const foodP = grid.foodPheromone;
+    const digP = grid.digPheromone;
     const alarm = grid.alarm;
     const noise = this.soilNoise;
 
     const showHome = layers.showHomePheromone;
     const showFood = layers.showFoodPheromone;
+    const showDig = layers.showDigPheromone;
     const showAlarm = layers.showAlarmPheromone;
 
     const wallKind = Terrain.Wall;
     const nestKind = Terrain.Nest;
+    const dirtKind = Terrain.Dirt;
 
     for (let y = 0; y < h; y++) {
       const row = y * w;
+      const strata = Math.sin(y * 0.24) * 5 + Math.cos(y * 0.09) * 3;
+
       for (let x = 0; x < w; x++) {
         const idx = row + x;
         const p = idx * 4;
         const t = terrain[idx];
-        const grain = ((noise[idx] - 128) * 0.075) | 0;
+        const grain = ((noise[idx] - 128) * 0.08) | 0;
 
         if (t === wallKind) {
-          // Layered mineral basalt stone with subtle top-left bevel
+          // Cool slate-basalt stone
           const topOpen = y > 0 && terrain[idx - w] !== wallKind;
           const leftOpen = x > 0 && terrain[idx - 1] !== wallKind;
           const bottomOpen = y < h - 1 && terrain[idx + w] !== wallKind;
@@ -177,15 +177,31 @@ export class FormicariumRenderer {
           if (topOpen || leftOpen) bevel += 14;
           if (bottomOpen) bevel -= 10;
 
-          pixels[p] = clampByte(62 + grain * 1.4 + bevel);
-          pixels[p + 1] = clampByte(56 + grain * 1.3 + bevel);
-          pixels[p + 2] = clampByte(50 + grain * 1.1 + bevel);
+          pixels[p] = clampByte(66 + grain * 1.3 + bevel);
+          pixels[p + 1] = clampByte(63 + grain * 1.2 + bevel);
+          pixels[p + 2] = clampByte(60 + grain * 1.1 + bevel);
+          pixels[p + 3] = 255;
+          continue;
+        }
+
+        if (t === dirtKind) {
+          // Stratified compact loam/clay soil with carved-edge rim shading
+          const openAdj =
+            (y > 0 && terrain[idx - w] === Terrain.Floor) ||
+            (y < h - 1 && terrain[idx + w] === Terrain.Floor) ||
+            (x > 0 && terrain[idx - 1] === Terrain.Floor) ||
+            (x < w - 1 && terrain[idx + 1] === Terrain.Floor);
+          const rim = openAdj ? -12 : 0;
+          const loosened = soil[idx] < 1.5 ? 10 : 0;
+
+          pixels[p] = clampByte(86 + strata + grain * 1.5 + rim + loosened);
+          pixels[p + 1] = clampByte(62 + strata * 0.72 + grain * 1.2 + rim + loosened * 0.7);
+          pixels[p + 2] = clampByte(42 + strata * 0.45 + grain * 0.9 + rim * 0.8 + loosened * 0.4);
           pixels[p + 3] = 255;
           continue;
         }
 
         if (t === nestKind) {
-          // Warm sandstone / carved terracotta nest chamber
           const dx = x - world.nestX;
           const dy = y - world.nestY;
           const distNorm = Math.min(1, Math.sqrt(dx * dx + dy * dy) / world.nestRadius);
@@ -197,12 +213,24 @@ export class FormicariumRenderer {
           continue;
         }
 
-        // Base humus earth color
+        // Open tunnel / surface ground
         let r = 27 + grain;
         let g = 23 + grain * 0.85;
         let b = 19 + grain * 0.7;
 
-        // Layer pheromones cleanly
+        // Loose excavated dirt / debris spoil mounds
+        const deb = debris[idx];
+        if (deb > 0.1) {
+          const dNorm = Math.min(1, deb / 5);
+          const blend = 0.35 + 0.55 * dNorm;
+          const dr = 148 + 38 * dNorm + grain * 1.4;
+          const dg = 112 + 30 * dNorm + grain * 1.1;
+          const db = 72 + 20 * dNorm + grain * 0.8;
+          r = r * (1 - blend) + dr * blend;
+          g = g * (1 - blend) + dg * blend;
+          b = b * (1 - blend) + db * blend;
+        }
+
         if (showHome) {
           const hv = home[idx];
           if (hv > 0.008) {
@@ -223,6 +251,16 @@ export class FormicariumRenderer {
           }
         }
 
+        if (showDig) {
+          const dv = digP[idx];
+          if (dv > 0.008) {
+            const intensity = Math.min(1, Math.pow(dv, 0.68));
+            r += intensity * 38;
+            g += intensity * 165;
+            b += intensity * 118;
+          }
+        }
+
         if (showAlarm) {
           const av = alarm[idx];
           if (av > 0.01) {
@@ -233,7 +271,6 @@ export class FormicariumRenderer {
           }
         }
 
-        // Organic food seeds/nectar cluster
         const foodAmt = food[idx];
         if (foodAmt > 0.05) {
           const fNorm = Math.min(1, foodAmt / 8);
@@ -270,7 +307,6 @@ export class FormicariumRenderer {
     ctx.setLineDash([4, 4]);
     ctx.stroke();
 
-    // Inner chamber core marker
     ctx.setLineDash([]);
     ctx.beginPath();
     ctx.ellipse(cx, cy, rx * 0.34, ry * 0.34, 0, 0, Math.PI * 2);
@@ -289,15 +325,17 @@ export class FormicariumRenderer {
     ctx.translate(px, py);
     ctx.rotate(ant.angle);
 
-    // Body color subtly reflects current biological state
     let bodyColor = '#d6c3a5';
     let gasterColor = '#9b7b58';
     if (ant.state === 'alarmed') {
       bodyColor = '#f87171';
       gasterColor = '#dc2626';
-    } else if (ant.carryingFood) {
+    } else if (ant.cargo === 'food') {
       bodyColor = '#f4d38c';
       gasterColor = '#c98a32';
+    } else if (ant.state === 'digging' || ant.cargo === 'dirt') {
+      bodyColor = '#d8b792';
+      gasterColor = '#7d5a3b';
     } else if (ant.state === 'following_food') {
       bodyColor = '#e7c998';
       gasterColor = '#b48347';
@@ -307,30 +345,25 @@ export class FormicariumRenderer {
       gasterColor = '#f59e0b';
     }
 
-    // Subtle ground shadow
     ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
     ctx.beginPath();
     ctx.ellipse(0, 0.8, bodyLen * 1.15, bodyLen * 0.48, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Gaster (abdomen)
     ctx.fillStyle = gasterColor;
     ctx.beginPath();
     ctx.ellipse(-bodyLen * 0.72, 0, bodyLen * 0.56, bodyLen * 0.36, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Thorax
     ctx.fillStyle = bodyColor;
     ctx.beginPath();
     ctx.ellipse(0, 0, bodyLen * 0.38, bodyLen * 0.25, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Head
     ctx.beginPath();
     ctx.arc(bodyLen * 0.58, 0, bodyLen * 0.28, 0, Math.PI * 2);
     ctx.fill();
 
-    // Delicate antennae
     ctx.strokeStyle = isSelected ? '#fde68a' : 'rgba(220, 198, 168, 0.65)';
     ctx.lineWidth = isSelected ? 1.1 : 0.7;
     ctx.beginPath();
@@ -340,9 +373,10 @@ export class FormicariumRenderer {
     ctx.lineTo(bodyLen * 1.35, bodyLen * 0.58);
     ctx.stroke();
 
-    // Visible green food crumb held in mandibles
-    if (ant.carryingFood) {
-      ctx.fillStyle = '#9be15d';
+    // Visible carried cargo in mandibles (green food seed, ochre clay pebble, or pale debris)
+    if (ant.cargo !== 'none') {
+      ctx.fillStyle =
+        ant.cargo === 'food' ? '#9be15d' : ant.cargo === 'dirt' ? '#d49a62' : '#d6c7b2';
       ctx.beginPath();
       ctx.arc(bodyLen * 1.05, 0, Math.max(1.5, bodyLen * 0.36), 0, Math.PI * 2);
       ctx.fill();
@@ -364,7 +398,6 @@ export class FormicariumRenderer {
 
     ctx.save();
 
-    // Local tactile contact bubble (exact limit of ant-to-ant awareness)
     const contactRx = 2.3 * this.scaleX;
     const contactRy = 2.3 * this.scaleY;
     ctx.beginPath();
@@ -374,7 +407,6 @@ export class FormicariumRenderer {
     ctx.setLineDash([3, 3]);
     ctx.stroke();
 
-    // Outer highlight ring for easy visual tracking
     ctx.setLineDash([]);
     ctx.beginPath();
     ctx.ellipse(px, py, reach * 1.35 * this.scaleX, reach * 1.35 * this.scaleY, 0, 0, Math.PI * 2);
@@ -382,22 +414,18 @@ export class FormicariumRenderer {
     ctx.lineWidth = 1.2;
     ctx.stroke();
 
-    // 3 real physical antenna sampling tips
     const tips = [
       {
-        label: 'E',
         reading: sensor?.antennae.left,
         wx: ant.x + Math.cos(ant.angle - spread) * reach,
         wy: ant.y + Math.sin(ant.angle - spread) * reach,
       },
       {
-        label: 'C',
         reading: sensor?.antennae.center,
         wx: ant.x + Math.cos(ant.angle) * (reach * 0.88),
         wy: ant.y + Math.sin(ant.angle) * (reach * 0.88),
       },
       {
-        label: 'D',
         reading: sensor?.antennae.right,
         wx: ant.x + Math.cos(ant.angle + spread) * reach,
         wy: ant.y + Math.sin(ant.angle + spread) * reach,
@@ -409,7 +437,9 @@ export class FormicariumRenderer {
       const ty = tip.wy * this.scaleY;
 
       let dotColor = 'rgba(214, 204, 190, 0.8)';
-      if (tip.reading?.blocked) {
+      if (tip.reading?.isDirt) {
+        dotColor = '#d49a62';
+      } else if (tip.reading?.blocked) {
         dotColor = '#ef4444';
       } else if (tip.reading?.hasFood) {
         dotColor = '#84cc16';
@@ -417,6 +447,8 @@ export class FormicariumRenderer {
         dotColor = '#fbbf24';
       } else if ((tip.reading?.food ?? 0) > 0.02) {
         dotColor = '#f59e0b';
+      } else if ((tip.reading?.dig ?? 0) > 0.02) {
+        dotColor = '#34d399';
       } else if ((tip.reading?.home ?? 0) > 0.02) {
         dotColor = '#38bdf8';
       }

@@ -2,20 +2,30 @@ export const Terrain = {
   Floor: 0,
   Wall: 1,
   Nest: 2,
+  Dirt: 3,
 } as const;
 
 export type TerrainKind = (typeof Terrain)[keyof typeof Terrain];
 
-export type PheromoneChannel = 'home' | 'food' | 'alarm';
+export type CargoKind = 'none' | 'food' | 'dirt' | 'debris';
+
+export type PheromoneChannel = 'home' | 'food' | 'alarm' | 'dig';
 
 export type AntBehaviorState =
   | 'exploring'
   | 'following_food'
   | 'returning_home'
+  | 'digging'
+  | 'carrying_dirt'
+  | 'cleaning'
   | 'resting'
   | 'alarmed';
 
-export type PresetId = 'open_meadow' | 'double_bridge' | 'foraging_rings';
+export type PresetId =
+  | 'subterranean_colony'
+  | 'open_meadow'
+  | 'double_bridge'
+  | 'foraging_rings';
 
 /**
  * Local chemical + tactile reading at a single physical antenna tip.
@@ -24,8 +34,11 @@ export interface AntennaReading {
   readonly home: number;
   readonly food: number;
   readonly alarm: number;
+  readonly dig: number;
   readonly blocked: boolean;
+  readonly isDirt: boolean;
   readonly hasFood: boolean;
+  readonly hasDebris: boolean;
   readonly isNest: boolean;
 }
 
@@ -36,8 +49,12 @@ export interface UnderfootReading {
   readonly home: number;
   readonly food: number;
   readonly alarm: number;
+  readonly dig: number;
   readonly hasFood: boolean;
+  readonly hasDebris: boolean;
   readonly isNest: boolean;
+  /** Tactile openness of immediate 4-connected neighborhood (0..4) */
+  readonly openNeighbors: number;
 }
 
 /**
@@ -46,6 +63,7 @@ export interface UnderfootReading {
 export interface ContactReading {
   readonly touchedAnt: boolean;
   readonly otherCarryingFood: boolean;
+  readonly otherCargo: CargoKind;
   readonly otherEnergy: number;
   readonly otherState: AntBehaviorState | null;
 }
@@ -56,11 +74,14 @@ export interface ContactReading {
  */
 export interface InternalStateReading {
   readonly energy: number;
+  readonly cargo: CargoKind;
   readonly carryingFood: boolean;
   readonly stepsSinceNest: number;
   readonly stepsSinceFood: number;
+  readonly stepsSinceDig: number;
   readonly age: number;
   readonly foodThreshold: number;
+  readonly digThreshold: number;
   readonly wanderNoise: number;
   readonly uTurnTicks: number;
 }
@@ -91,7 +112,9 @@ export interface AntAction {
   readonly turnDelta: number;
   readonly speedFactor: number;
   readonly pickupFood: boolean;
-  readonly dropFood: boolean;
+  readonly pickupDebris: boolean;
+  readonly dropCargo: boolean;
+  readonly dig: boolean;
   readonly emitChannel: PheromoneChannel | null;
   readonly emitAmount: number;
   readonly shareEnergy: boolean;
@@ -101,7 +124,7 @@ export interface AntAction {
 
 /**
  * Pluggable decision interface.
- * Phase 1 uses BiologicalBrain; Phase 2 can drop in NeuralBrain / NEAT
+ * Phase 1-3 use BiologicalBrain; Phase 4 can drop in NeuralBrain / NEAT
  * with the exact same sensory contract.
  */
 export interface AntBrain {
@@ -118,11 +141,14 @@ export interface AntAgent {
   y: number;
   angle: number;
   energy: number;
+  cargo: CargoKind;
   carryingFood: boolean;
   stepsSinceNest: number;
   stepsSinceFood: number;
+  stepsSinceDig: number;
   age: number;
   readonly foodThreshold: number;
+  readonly digThreshold: number;
   readonly wanderNoise: number;
   uTurnTicks: number;
   state: AntBehaviorState;
@@ -152,10 +178,14 @@ export interface WorldTelemetry {
   readonly colonyFood: number;
   readonly totalDelivered: number;
   readonly foodRemaining: number;
+  readonly cellsDug: number;
+  readonly debrisCount: number;
   readonly carryingCount: number;
   readonly exploringCount: number;
   readonly followingCount: number;
   readonly returningCount: number;
+  readonly diggingCount: number;
+  readonly carryingDirtCount: number;
   readonly alarmedCount: number;
   readonly trophallaxisEvents: number;
 }
