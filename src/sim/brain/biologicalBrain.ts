@@ -10,6 +10,8 @@ function idleAction(
     pickupDebris: false,
     dropCargo: false,
     dig: false,
+    feedBrood: false,
+    attack: false,
     emitChannel: null,
     emitAmount: 0,
     shareEnergy: false,
@@ -19,24 +21,63 @@ function idleAction(
 }
 
 /**
- * Pure biological reactive + finite-state + Braitenberg antenna brain (v0.2).
+ * Pure biological reactive + finite-state + Braitenberg antenna brain (v0.3).
  *
  * Imports ONLY `SensorInput` and `AntAction` types.
- * Zero access to world state, global coordinates, or tunnel blueprints.
- * Supports foraging, chemical trails, alarm scattering, stigmergic tunnel excavation,
- * spoil-mound dumping, and nest refuse cleaning.
+ * Zero access to world state, global coordinates, or intruder locations.
+ * Supports:
+ * - Adaptive caste roles (worker polymorphism vs soldier defense)
+ * - Uphill ALARM interception (soldiers) vs downhill ALARM evacuation (workers)
+ * - Local BROOD pheromone nursing & larval feeding
+ * - Stigmergic tunnel excavation, dirt hauling, refuse cleaning, and foraging
  */
 export class BiologicalBrain implements AntBrain {
-  readonly name = 'Biológico v0.2 (Forrageio + Escavação)';
+  readonly name = 'Biológico v0.3 (Castas + Cria + Defesa)';
 
   decide(input: SensorInput): AntAction {
     const { antennae, underfoot, contact, internal, randomA, randomB } = input;
     const { left, center, right } = antennae;
+    const isSoldier = internal.caste === 'soldier';
 
     const shareEnergy =
       contact.touchedAnt && internal.energy > 0.72 && contact.otherEnergy < 0.48;
 
-    // 1. Reflexive U-turn after picking up food, biting dirt, or dropping cargo
+    // 1. Direct local intruder contact / antennal detection (highest priority!)
+    const seesIntruder =
+      contact.touchedIntruder || left.hasIntruder || center.hasIntruder || right.hasIntruder;
+
+    if (seesIntruder) {
+      if (isSoldier) {
+        let strikeTurn = 0;
+        if (left.hasIntruder && !right.hasIntruder) strikeTurn = -0.35;
+        else if (right.hasIntruder && !left.hasIntruder) strikeTurn = 0.35;
+        return idleAction({
+          turnDelta: strikeTurn,
+          speedFactor: contact.touchedIntruder ? 0.35 : 1.32,
+          attack: true,
+          emitChannel: 'alarm',
+          emitAmount: 0.95,
+          stateLabel: 'defending',
+        });
+      }
+
+      // Workers raise loud chemical alarm, nip briefly if touched, and evade
+      let evadeTurn = (randomA - 0.5) * 0.6;
+      if (left.hasIntruder) evadeTurn = 0.65;
+      else if (right.hasIntruder) evadeTurn = -0.65;
+      else evadeTurn = randomB < 0.5 ? -0.85 : 0.85;
+
+      return idleAction({
+        turnDelta: evadeTurn,
+        speedFactor: 1.25,
+        attack: contact.touchedIntruder,
+        emitChannel: 'alarm',
+        emitAmount: 1.0,
+        stateLabel: 'alarmed',
+      });
+    }
+
+    // 2. Reflexive U-turn after picking up food, biting dirt, or dropping cargo
     if (internal.uTurnTicks > 0) {
       const stateLabel: AntBehaviorState =
         internal.cargo === 'food'
@@ -66,26 +107,57 @@ export class BiologicalBrain implements AntBrain {
       });
     }
 
-    // 2. Alarm pheromone response (highest behavioral priority)
+    const wallBias = this.lateralWallBias(left.blocked, right.blocked);
+
+    // 3. ALARM pheromone gradient:
+    //    - Soldiers rush UPHILL toward the threat to intercept it!
+    //    - Workers scatter DOWNHILL away from danger!
     const maxAlarm = Math.max(left.alarm, center.alarm, right.alarm, underfoot.alarm);
-    if (maxAlarm > 0.08) {
+    if (isSoldier && maxAlarm > 0.03) {
+      if (center.blocked || (left.blocked && right.blocked)) {
+        const avoidTurn = !left.blocked && right.blocked ? -0.6 : left.blocked && !right.blocked ? 0.6 : randomA < 0.5 ? -0.8 : 0.8;
+        return idleAction({
+          turnDelta: avoidTurn,
+          speedFactor: 0.55,
+          stateLabel: 'defending',
+        });
+      }
+      const interceptTurn = this.steerAlongGradient(
+        left.alarm,
+        center.alarm,
+        right.alarm,
+        underfoot.alarm,
+        0.005,
+        internal.wanderNoise * 0.45,
+        randomA,
+        randomB,
+      );
+      return idleAction({
+        turnDelta: interceptTurn + wallBias,
+        speedFactor: 1.35,
+        emitChannel: maxAlarm > 0.55 ? 'alarm' : null,
+        emitAmount: maxAlarm > 0.55 ? 0.25 : 0,
+        stateLabel: 'defending',
+      });
+    }
+
+    if (!isSoldier && maxAlarm > 0.08) {
       let alarmTurn = (randomA - 0.5) * 0.45;
       if (left.alarm > right.alarm + 0.01) alarmTurn += 0.34;
       else if (right.alarm > left.alarm + 0.01) alarmTurn -= 0.34;
       else if (center.alarm >= underfoot.alarm) alarmTurn += randomB < 0.5 ? -0.5 : 0.5;
 
-      const wallBias = this.lateralWallBias(left.blocked, right.blocked);
       return idleAction({
         turnDelta: alarmTurn + wallBias,
-        speedFactor: 1.32,
-        emitChannel: maxAlarm > 0.42 ? 'alarm' : null,
-        emitAmount: maxAlarm > 0.42 ? 0.32 : 0,
+        speedFactor: 1.3,
+        emitChannel: maxAlarm > 0.45 ? 'alarm' : null,
+        emitAmount: maxAlarm > 0.45 ? 0.28 : 0,
         stateLabel: 'alarmed',
       });
     }
 
-    // 3. Excavate dirt directly ahead if empty-handed and motivated by stigmergy or threshold
-    if (internal.cargo === 'none' && center.isDirt && !underfoot.hasFood) {
+    // 4. Excavate dirt directly ahead (workers only, empty-handed, motivated by stigmergy or threshold)
+    if (!isSoldier && internal.cargo === 'none' && center.isDirt && !underfoot.hasFood) {
       const localFoodTrail = Math.max(left.food, center.food, right.food, underfoot.food);
       const localDig = Math.max(left.dig, center.dig, right.dig, underfoot.dig);
       const strongFoodNearby = localFoodTrail > internal.foodThreshold * 2.5;
@@ -107,7 +179,7 @@ export class BiologicalBrain implements AntBrain {
       }
     }
 
-    // 4. Tactile obstacle avoidance (rock walls, borders, or unchosen dirt)
+    // 5. Tactile obstacle avoidance
     if (center.blocked || (left.blocked && right.blocked)) {
       let avoidTurn: number;
       if (!left.blocked && right.blocked) {
@@ -146,9 +218,23 @@ export class BiologicalBrain implements AntBrain {
       });
     }
 
-    const wallBias = this.lateralWallBias(left.blocked, right.blocked);
+    // 6. Nurse feeding hungry larvae directly underfoot
+    if (
+      !isSoldier &&
+      underfoot.hasHungryBrood &&
+      (internal.energy > 0.48 || internal.cargo === 'food')
+    ) {
+      return idleAction({
+        turnDelta: (randomA - 0.5) * 0.35,
+        speedFactor: 0.16,
+        feedBrood: true,
+        emitChannel: 'home',
+        emitAmount: 0.22,
+        stateLabel: 'nursing',
+      });
+    }
 
-    // 5. Carrying FOOD -> deliver to nest using local HOME gradient
+    // 7. Carrying FOOD -> deliver to nest using local HOME gradient
     if (internal.cargo === 'food') {
       if (underfoot.isNest) {
         return idleAction({
@@ -215,7 +301,7 @@ export class BiologicalBrain implements AntBrain {
       });
     }
 
-    // 6. Carrying DIRT or DEBRIS -> haul out of tight tunnels/nest and cluster on open spoil piles
+    // 8. Carrying DIRT or DEBRIS -> haul out to open spoil mounds
     if (internal.cargo === 'dirt' || internal.cargo === 'debris') {
       const stateLabel: AntBehaviorState =
         internal.cargo === 'dirt' ? 'carrying_dirt' : 'cleaning';
@@ -239,7 +325,6 @@ export class BiologicalBrain implements AntBrain {
         });
       }
 
-      // If near an existing spoil mound outside nest, steer toward it to form organic mounds
       if (farEnoughFromNest) {
         if (left.hasDebris && !right.hasDebris) {
           return idleAction({ turnDelta: -0.32 + wallBias, speedFactor: 0.92, stateLabel });
@@ -249,7 +334,6 @@ export class BiologicalBrain implements AntBrain {
         }
       }
 
-      // Steer downhill away from DIG pheromone (moves out of active excavation face toward exit)
       let haulTurn = (randomA - 0.5) * 2 * internal.wanderNoise * 0.85;
       const digTotal = left.dig + center.dig + right.dig;
       if (digTotal > 0.01) {
@@ -257,7 +341,6 @@ export class BiologicalBrain implements AntBrain {
         else if (right.dig < left.dig - 0.008) haulTurn += 0.28;
         else if (center.dig > underfoot.dig) haulTurn += randomB < 0.5 ? -0.38 : 0.38;
       } else if (underfoot.isNest || underfoot.home > 0.55) {
-        // Inside nest: head downhill from HOME odor toward exit/surface
         if (left.home < right.home - 0.015) haulTurn -= 0.22;
         else if (right.home < left.home - 0.015) haulTurn += 0.22;
       }
@@ -270,8 +353,8 @@ export class BiologicalBrain implements AntBrain {
       });
     }
 
-    // 7. Empty-handed: pick up food directly underfoot
-    if (underfoot.hasFood) {
+    // 9. Empty-handed: pick up food directly underfoot (soldiers rarely carry food unless right on it)
+    if (underfoot.hasFood && (!isSoldier || randomB < 0.25)) {
       return idleAction({
         speedFactor: 0.2,
         pickupFood: true,
@@ -282,8 +365,9 @@ export class BiologicalBrain implements AntBrain {
       });
     }
 
-    // Clean stray debris inside or immediately around the nest entrance
+    // Clean stray debris inside or right around nest
     if (
+      !isSoldier &&
       underfoot.hasDebris &&
       (underfoot.isNest || underfoot.home > 0.52) &&
       randomB < 0.42
@@ -293,6 +377,43 @@ export class BiologicalBrain implements AntBrain {
         pickupDebris: true,
         triggerUTurn: true,
         stateLabel: 'cleaning',
+      });
+    }
+
+    // Nurse attraction to BROOD pheromone (Response Threshold Model)
+    const maxBrood = Math.max(left.brood, center.brood, right.brood);
+    if (
+      !isSoldier &&
+      internal.energy > 0.58 &&
+      (left.hasBrood || center.hasBrood || right.hasBrood || maxBrood > internal.broodThreshold * 0.22)
+    ) {
+      let nurseTurn: number;
+      if (center.hasBrood) {
+        nurseTurn = 0;
+      } else if (left.hasBrood && !right.hasBrood) {
+        nurseTurn = -0.34;
+      } else if (right.hasBrood && !left.hasBrood) {
+        nurseTurn = 0.34;
+      } else {
+        nurseTurn = this.steerAlongGradient(
+          left.brood,
+          center.brood,
+          right.brood,
+          underfoot.brood,
+          0.005,
+          internal.wanderNoise * 0.55,
+          randomA,
+          randomB,
+        );
+      }
+
+      return idleAction({
+        turnDelta: nurseTurn + wallBias,
+        speedFactor: 0.82,
+        emitChannel: 'home',
+        emitAmount: 0.25,
+        shareEnergy,
+        stateLabel: 'nursing',
       });
     }
 
@@ -309,7 +430,36 @@ export class BiologicalBrain implements AntBrain {
 
     const homeAmount = this.homeDeposit(internal.stepsSinceNest);
 
-    // Direct antennal touch with food source
+    // Soldiers patrol perimeter & tunnels near active trails when no alarm is active
+    if (isSoldier) {
+      let patrolTurn = (randomA - 0.5) * 2 * internal.wanderNoise * 0.9;
+      // Gently stay within colony neighborhood by loosely orbiting mid-range HOME scent
+      if (underfoot.home < 0.04 && Math.max(left.home, center.home, right.home) > 0.01) {
+        patrolTurn = this.steerAlongGradient(
+          left.home,
+          center.home,
+          right.home,
+          underfoot.home,
+          0.005,
+          internal.wanderNoise * 0.7,
+          randomA,
+          randomB,
+        );
+      } else if (underfoot.isNest && randomB < 0.35) {
+        if (left.home < right.home - 0.02) patrolTurn -= 0.18;
+        else if (right.home < left.home - 0.02) patrolTurn += 0.18;
+      }
+      return idleAction({
+        turnDelta: patrolTurn + wallBias,
+        speedFactor: 0.92,
+        emitChannel: 'home',
+        emitAmount: homeAmount * 0.5,
+        shareEnergy,
+        stateLabel: 'exploring',
+      });
+    }
+
+    // Direct antennal touch with food
     if (center.hasFood) {
       return idleAction({
         turnDelta: wallBias,
@@ -341,7 +491,7 @@ export class BiologicalBrain implements AntBrain {
       });
     }
 
-    // Follow FOOD pheromone trail if above individual threshold
+    // Follow FOOD pheromone trail
     const maxFoodPheromone = Math.max(left.food, center.food, right.food);
     if (maxFoodPheromone > internal.foodThreshold) {
       const turnDelta = this.steerAlongGradient(
@@ -364,7 +514,7 @@ export class BiologicalBrain implements AntBrain {
       });
     }
 
-    // Follow DIG pheromone toward active tunnel face if this worker is excavation-inclined
+    // Follow DIG pheromone toward active tunnel face
     const maxDigPheromone = Math.max(left.dig, center.dig, right.dig);
     if (maxDigPheromone > internal.digThreshold * 0.12) {
       let turnDelta = this.steerAlongGradient(
@@ -377,7 +527,6 @@ export class BiologicalBrain implements AntBrain {
         randomA,
         randomB,
       );
-      // Turn gently into adjacent dirt wall at active dig face
       if (left.isDirt && !right.isDirt && randomB < 0.45) turnDelta = -0.32;
       else if (right.isDirt && !left.isDirt && randomB < 0.45) turnDelta = 0.32;
 
@@ -391,7 +540,7 @@ export class BiologicalBrain implements AntBrain {
       });
     }
 
-    // Exploring: correlated random walk + gentle outward dispersion near nest core
+    // Exploring: correlated random walk + outward dispersion near nest core
     let drift = (randomA - 0.5) * 2 * internal.wanderNoise;
 
     if (underfoot.isNest || underfoot.home > 0.72) {
@@ -399,7 +548,6 @@ export class BiologicalBrain implements AntBrain {
       else if (right.home < left.home - 0.02) drift += 0.14;
     }
 
-    // Opportunistic side-turn into excavatable dirt for strong excavators
     if (internal.digThreshold < 0.45 && randomB < 0.14) {
       if (left.isDirt && !right.isDirt) drift = -0.34;
       else if (right.isDirt && !left.isDirt) drift = 0.34;

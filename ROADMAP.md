@@ -17,14 +17,14 @@ Plano evolutivo do **Formicarium**, ordenado para que cada fase construa a base 
   * Novo canal de feromônio de escavação (`DIG`) para coordenação emergente de túneis e câmaras sem planta baixa central.
   * Novo cenário **Subterrâneo Escavável** + ferramentas de pincel para terra e detritos.
 
-## Fase 3 — Ciclo de Vida, Castas e Divisão Natural de Trabalho *(Próxima — v0.3)*
+## Fase 3 — Ciclo de Vida, Castas e Divisão Natural de Trabalho *(Concluída — v0.3)*
 * **Objetivo:** dar propósito biológico real às tarefas internas e externas da colônia.
 * **Entregas:**
-  * **Rainha e cria** (ovos → larvas → pupas → operárias), com feromônio local de fome da cria (`BROOD`).
-  * **Divisão de trabalho emergente** via *Response Threshold Model* (Forrageadoras, Escavadoras, Nutrizes, Faxineiras/Coveiras e Soldados).
-  * **Eventos de ameaça** (intrusos ou colônia rival opcional) dando função defensiva prática ao feromônio `ALARM`.
+  * **Rainha e cria** (ovos → larvas → pupas → operárias/soldados), com feromônio local de fome da cria (`BROOD`).
+  * **Divisão de trabalho emergente** via *Response Threshold Model* (Forrageadoras, Escavadoras, Nutrizes, Faxineiras/Coveiras e Soldados com proporção adaptativa sob ataque).
+  * **Eventos de ameaça** (besouros intrusos) dando função defensiva prática ao feromônio `ALARM` e aos soldados.
 
-## Fase 4 — Cérebro Neural & Neuroevolução Offline *(v0.4)*
+## Fase 4 — Cérebro Neural & Neuroevolução Offline *(Próxima — v0.4)*
 * **Objetivo:** evoluir comportamentos coletivos com Machine Learning mantendo 100% do isolamento sensorial.
 * **Entregas:**
   * `NeuralBrain` implementando a mesma interface `AntBrain` (mini rede neural MLP ou RNN leve com memória interna curta sobre `SensorInput` vetorizado).

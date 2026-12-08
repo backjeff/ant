@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
-      content="Formicarium — Simulação biológica offline de formigueiro com agentes autônomos, túneis escaváveis, estigmergia por feromônios e percepção estritamente local."
+      content="Formicarium — Simulação biológica offline de formigueiro com Rainha, cria (ovos, larvas, pupas), castas, túneis escaváveis, defesa contra intrusos e percepção estritamente local."
     />
-    <title>Formicarium — Simulação Biológica de Colônia Autônoma</title>
+    <title>Formicarium — Colônia Biológica Autônoma</title>
   </head>
   <body>
     <div id="app" class="app-shell">
@@ -16,14 +16,18 @@
           <div class="brand-mark" aria-hidden="true"></div>
           <div>
             <h1 class="brand-title">Formicarium</h1>
-            <p class="brand-sub">Colônia autônoma offline · percepção 100% local</p>
+            <p class="brand-sub">Colônia autônoma offline · castas, cria e estigmergia local</p>
           </div>
         </div>
 
         <div class="telemetry-strip" aria-label="Telemetria da colônia">
           <div class="metric">
-            <span class="metric-label">Formigas</span>
+            <span class="metric-label">Colônia (O/S)</span>
             <strong id="metric-ants" class="metric-value">0</strong>
+          </div>
+          <div class="metric">
+            <span class="metric-label">Cria (O·L·P)</span>
+            <strong id="metric-brood" class="metric-value accent-brood">0</strong>
           </div>
           <div class="metric">
             <span class="metric-label">Entregues</span>
@@ -32,10 +36,6 @@
           <div class="metric">
             <span class="metric-label">Escavadas</span>
             <strong id="metric-dug" class="metric-value accent-dig">0</strong>
-          </div>
-          <div class="metric">
-            <span class="metric-label">No Mapa</span>
-            <strong id="metric-remaining" class="metric-value accent-green">0</strong>
           </div>
           <div class="metric">
             <span class="metric-label">Ticks</span>
@@ -71,8 +71,8 @@
               <button id="tool-wall" class="tool-btn" data-tool="wall" type="button">
                 <span class="dot dot-wall"></span>Rocha
               </button>
-              <button id="tool-debris" class="tool-btn" data-tool="debris" type="button">
-                <span class="dot dot-debris"></span>Detritos
+              <button id="tool-intruder" class="tool-btn" data-tool="intruder" type="button">
+                <span class="dot dot-intruder"></span>Intruso
               </button>
               <button id="tool-alarm" class="tool-btn" data-tool="alarm" type="button">
                 <span class="dot dot-alarm"></span>Alarme
@@ -97,11 +97,11 @@
             <canvas id="colony-canvas" aria-label="Simulação interativa do formigueiro"></canvas>
             <div class="canvas-legend" aria-hidden="true">
               <span><i class="swatch swatch-home"></i>Casa</span>
-              <span><i class="swatch swatch-food"></i>Trilha Comida</span>
-              <span><i class="swatch swatch-dig"></i>Escavação (DIG)</span>
+              <span><i class="swatch swatch-food"></i>Comida</span>
+              <span><i class="swatch swatch-dig"></i>Escavação</span>
+              <span><i class="swatch swatch-brood"></i>Cria</span>
               <span><i class="swatch swatch-dirt"></i>Terra</span>
-              <span><i class="swatch swatch-seed"></i>Alimento</span>
-              <span><i class="swatch swatch-alarm"></i>Alarme</span>
+              <span><i class="swatch swatch-alarm"></i>Alarme / Intruso</span>
             </div>
           </div>
         </section>
@@ -114,8 +114,8 @@
             </div>
             <div id="ant-inspector-body" class="inspector-body">
               <p class="inspector-empty">
-                Clique em qualquer formiga no terreno para visualizar em tempo real exatamente o que
-                suas 3 antenas e sensores táteis captam — sem acesso ao estado global.
+                Clique em qualquer formiga no terreno para visualizar em tempo real o que suas 3
+                antenas captam — sem acesso ao estado global.
               </p>
             </div>
           </section>
@@ -135,7 +135,11 @@
               </label>
               <label class="toggle-row">
                 <input id="layer-dig" type="checkbox" checked />
-                <span>Feromônio de Escavação (DIG)</span>
+                <span>Escavação (DIG)</span>
+              </label>
+              <label class="toggle-row">
+                <input id="layer-brood" type="checkbox" checked />
+                <span>Sinal da Cria (BROOD)</span>
               </label>
               <label class="toggle-row">
                 <input id="layer-alarm" type="checkbox" checked />
@@ -201,15 +205,15 @@
               <label class="slider-field">
                 <span class="slider-meta">
                   <span>População inicial</span>
-                  <output id="val-pop" class="mono">260</output>
+                  <output id="val-pop" class="mono">240</output>
                 </span>
                 <input
                   id="param-pop"
                   type="range"
                   min="40"
-                  max="500"
+                  max="480"
                   step="20"
-                  value="260"
+                  value="240"
                 />
               </label>
             </div>
@@ -218,24 +222,24 @@
           <section class="panel-section panel-footer">
             <div class="behavior-breakdown">
               <div class="breakdown-row">
-                <span>Explorando</span>
-                <strong id="stat-exploring" class="mono">0</strong>
-              </div>
-              <div class="breakdown-row">
-                <span>Seguindo trilha</span>
-                <strong id="stat-following" class="mono accent-amber">0</strong>
-              </div>
-              <div class="breakdown-row">
-                <span>Levando comida</span>
-                <strong id="stat-returning" class="mono accent-green">0</strong>
+                <span>Forrageando / Trilha</span>
+                <strong id="stat-foraging" class="mono accent-amber">0</strong>
               </div>
               <div class="breakdown-row">
                 <span>Escavando / Terra</span>
                 <strong id="stat-digging" class="mono accent-dig">0</strong>
               </div>
               <div class="breakdown-row">
-                <span>Trofalaxias</span>
-                <strong id="stat-trophallaxis" class="mono">0</strong>
+                <span>Nutrindo cria</span>
+                <strong id="stat-nursing" class="mono accent-brood">0</strong>
+              </div>
+              <div class="breakdown-row">
+                <span>Defesa / Alarme</span>
+                <strong id="stat-defending" class="mono accent-alarm">0</strong>
+              </div>
+              <div class="breakdown-row">
+                <span>Nascidas / Intrusos abatidos</span>
+                <strong id="stat-lifecycle" class="mono">0 / 0</strong>
               </div>
             </div>
           </section>

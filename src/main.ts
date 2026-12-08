@@ -8,7 +8,7 @@ import { Terrain, type PresetId } from './sim/types.ts';
 import { AntColonyWorld } from './sim/world.ts';
 import { renderAntInspector } from './ui/inspector.ts';
 
-type ToolId = 'inspect' | 'food' | 'dirt' | 'wall' | 'debris' | 'alarm' | 'erase';
+type ToolId = 'inspect' | 'food' | 'dirt' | 'wall' | 'intruder' | 'alarm' | 'erase';
 
 function requireEl<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -20,16 +20,16 @@ function requireEl<T extends HTMLElement>(id: string): T {
 
 const canvas = requireEl<HTMLCanvasElement>('colony-canvas');
 const metricAnts = requireEl<HTMLElement>('metric-ants');
+const metricBrood = requireEl<HTMLElement>('metric-brood');
 const metricDelivered = requireEl<HTMLElement>('metric-delivered');
 const metricDug = requireEl<HTMLElement>('metric-dug');
-const metricRemaining = requireEl<HTMLElement>('metric-remaining');
 const metricTicks = requireEl<HTMLElement>('metric-ticks');
 
-const statExploring = requireEl<HTMLElement>('stat-exploring');
-const statFollowing = requireEl<HTMLElement>('stat-following');
-const statReturning = requireEl<HTMLElement>('stat-returning');
+const statForaging = requireEl<HTMLElement>('stat-foraging');
 const statDigging = requireEl<HTMLElement>('stat-digging');
-const statTrophallaxis = requireEl<HTMLElement>('stat-trophallaxis');
+const statNursing = requireEl<HTMLElement>('stat-nursing');
+const statDefending = requireEl<HTMLElement>('stat-defending');
+const statLifecycle = requireEl<HTMLElement>('stat-lifecycle');
 
 const inspectorBody = requireEl<HTMLElement>('ant-inspector-body');
 const btnPlayPause = requireEl<HTMLButtonElement>('btn-play-pause');
@@ -40,6 +40,7 @@ const presetSelect = requireEl<HTMLSelectElement>('preset-select');
 const layerHome = requireEl<HTMLInputElement>('layer-home');
 const layerFood = requireEl<HTMLInputElement>('layer-food');
 const layerDig = requireEl<HTMLInputElement>('layer-dig');
+const layerBrood = requireEl<HTMLInputElement>('layer-brood');
 const layerAlarm = requireEl<HTMLInputElement>('layer-alarm');
 const layerSensors = requireEl<HTMLInputElement>('layer-sensors');
 
@@ -68,6 +69,7 @@ const layers: RenderLayers = {
   showHomePheromone: true,
   showFoodPheromone: true,
   showDigPheromone: true,
+  showBroodPheromone: true,
   showAlarmPheromone: true,
   showAntSensors: true,
 };
@@ -80,8 +82,8 @@ function brushSpecForTool(tool: ToolId): { radius: number; color: string } | nul
       return { radius: 6.0, color: 'rgba(200, 139, 85, 0.9)' };
     case 'wall':
       return { radius: 4.5, color: 'rgba(176, 164, 150, 0.85)' };
-    case 'debris':
-      return { radius: 5.0, color: 'rgba(214, 175, 118, 0.88)' };
+    case 'intruder':
+      return { radius: 3.5, color: 'rgba(239, 68, 68, 0.95)' };
     case 'alarm':
       return { radius: 7.5, color: 'rgba(226, 83, 71, 0.88)' };
     case 'erase':
@@ -91,12 +93,19 @@ function brushSpecForTool(tool: ToolId): { radius: number; color: string } | nul
   }
 }
 
-function applyToolAt(worldX: number, worldY: number): void {
+function applyToolAt(worldX: number, worldY: number, isClick: boolean): void {
   if (activeTool === 'inspect') {
     const picked = world.pickAntNear(worldX, worldY, 7);
     if (picked) {
       selectedAntId = picked.id;
       renderAntInspector(inspectorBody, picked);
+    }
+    return;
+  }
+
+  if (activeTool === 'intruder') {
+    if (isClick) {
+      world.spawnIntruder(worldX, worldY);
     }
     return;
   }
@@ -107,8 +116,6 @@ function applyToolAt(worldX: number, worldY: number): void {
     world.grid.paintCircleTerrain(worldX, worldY, 6.0, Terrain.Dirt, 2);
   } else if (activeTool === 'wall') {
     world.grid.paintCircleTerrain(worldX, worldY, 4.5, Terrain.Wall);
-  } else if (activeTool === 'debris') {
-    world.grid.paintCircleDebris(worldX, worldY, 5.0, 3);
   } else if (activeTool === 'alarm') {
     world.grid.paintCircleAlarm(worldX, worldY, 7.5);
   } else if (activeTool === 'erase') {
@@ -118,19 +125,23 @@ function applyToolAt(worldX: number, worldY: number): void {
 
 function syncTelemetryUI(): void {
   const t = world.getTelemetry();
-  metricAnts.textContent = String(t.antCount);
+  metricAnts.textContent = `${t.workerCount}/${t.soldierCount}`;
+  metricBrood.textContent = `${t.eggCount}·${t.larvaCount}·${t.pupaCount}`;
   metricDelivered.textContent = String(t.totalDelivered);
   metricDug.textContent = String(t.cellsDug);
-  metricRemaining.textContent = String(t.foodRemaining);
   metricTicks.textContent = t.tick.toLocaleString('pt-BR');
 
-  statExploring.textContent = String(t.exploringCount);
-  statFollowing.textContent = String(t.followingCount);
-  statReturning.textContent = String(t.returningCount);
+  statForaging.textContent = String(t.followingCount + t.returningCount);
   statDigging.textContent = String(t.diggingCount + t.carryingDirtCount);
-  statTrophallaxis.textContent = String(t.trophallaxisEvents);
+  statNursing.textContent = String(t.nursingCount);
+  statDefending.textContent = String(t.defendingCount + t.alarmedCount);
+  statLifecycle.textContent = `${t.hatchedCount} / ${t.intrudersDefeated}`;
 
-  const selectedAnt = selectedAntId !== null ? world.getAntById(selectedAntId) : null;
+  let selectedAnt = selectedAntId !== null ? world.getAntById(selectedAntId) : null;
+  if (!selectedAnt && world.ants.length > 0) {
+    selectedAnt = world.ants[0];
+    selectedAntId = selectedAnt.id;
+  }
   renderAntInspector(inspectorBody, selectedAnt);
 }
 
@@ -194,6 +205,9 @@ layerFood.addEventListener('change', () => {
 layerDig.addEventListener('change', () => {
   layers.showDigPheromone = layerDig.checked;
 });
+layerBrood.addEventListener('change', () => {
+  layers.showBroodPheromone = layerBrood.checked;
+});
 layerAlarm.addEventListener('change', () => {
   layers.showAlarmPheromone = layerAlarm.checked;
 });
@@ -224,7 +238,7 @@ canvas.addEventListener('pointerdown', (e) => {
   isPointerDown = true;
   canvas.setPointerCapture(e.pointerId);
   const pos = renderer.clientToWorld(e.clientX, e.clientY);
-  applyToolAt(pos.x, pos.y);
+  applyToolAt(pos.x, pos.y, true);
 });
 
 canvas.addEventListener('pointermove', (e) => {
@@ -233,8 +247,8 @@ canvas.addEventListener('pointermove', (e) => {
   hoverBrush = spec
     ? { worldX: pos.x, worldY: pos.y, radius: spec.radius, color: spec.color }
     : null;
-  if (isPointerDown && activeTool !== 'inspect') {
-    applyToolAt(pos.x, pos.y);
+  if (isPointerDown && activeTool !== 'inspect' && activeTool !== 'intruder') {
+    applyToolAt(pos.x, pos.y, false);
   }
 });
 

@@ -7,8 +7,8 @@ export interface ExcavationResult {
 
 /**
  * 2D Environment Grid storing terrain (floor, rock wall, nest, excavatable dirt),
- * soil compaction, food reserves, loose debris/spoil piles, and four double-buffered
- * pheromone channels (HOME, FOOD, ALARM, DIG).
+ * soil compaction, food reserves, loose debris/spoil piles, and five double-buffered
+ * pheromone channels (HOME, FOOD, ALARM, DIG, BROOD).
  */
 export class EnvironmentGrid {
   readonly width: number;
@@ -24,16 +24,19 @@ export class EnvironmentGrid {
   foodPheromone: Float32Array;
   alarm: Float32Array;
   digPheromone: Float32Array;
+  broodPheromone: Float32Array;
 
   private homeScratch: Float32Array;
   private foodPheromoneScratch: Float32Array;
   private alarmScratch: Float32Array;
   private digPheromoneScratch: Float32Array;
+  private broodPheromoneScratch: Float32Array;
 
   /** Cached nest cell indices so nest scent emission is fast and O(nestCells) */
   private nestIndices: number[] = [];
   private alarmActive = false;
   private digActive = false;
+  private broodActive = false;
 
   constructor(width: number, height: number) {
     this.width = width;
@@ -49,11 +52,13 @@ export class EnvironmentGrid {
     this.foodPheromone = new Float32Array(this.size);
     this.alarm = new Float32Array(this.size);
     this.digPheromone = new Float32Array(this.size);
+    this.broodPheromone = new Float32Array(this.size);
 
     this.homeScratch = new Float32Array(this.size);
     this.foodPheromoneScratch = new Float32Array(this.size);
     this.alarmScratch = new Float32Array(this.size);
     this.digPheromoneScratch = new Float32Array(this.size);
+    this.broodPheromoneScratch = new Float32Array(this.size);
   }
 
   clear(): void {
@@ -65,13 +70,16 @@ export class EnvironmentGrid {
     this.foodPheromone.fill(0);
     this.alarm.fill(0);
     this.digPheromone.fill(0);
+    this.broodPheromone.fill(0);
     this.homeScratch.fill(0);
     this.foodPheromoneScratch.fill(0);
     this.alarmScratch.fill(0);
     this.digPheromoneScratch.fill(0);
+    this.broodPheromoneScratch.fill(0);
     this.nestIndices.length = 0;
     this.alarmActive = false;
     this.digActive = false;
+    this.broodActive = false;
   }
 
   inBounds(x: number, y: number): boolean {
@@ -82,7 +90,6 @@ export class EnvironmentGrid {
     return gy * this.width + gx;
   }
 
-  /** True for impenetrable rock walls, world boundaries, or unexcavated compact dirt */
   isSolid(x: number, y: number): boolean {
     const gx = Math.floor(x);
     const gy = Math.floor(y);
@@ -113,9 +120,6 @@ export class EnvironmentGrid {
     return this.terrain[gy * this.width + gx] === Terrain.Nest;
   }
 
-  /**
-   * Local tactile count (0..4) of immediately passable 4-neighbors around (x, y).
-   */
   countOpenNeighbors(x: number, y: number): number {
     const gx = Math.floor(x);
     const gy = Math.floor(y);
@@ -193,10 +197,6 @@ export class EnvironmentGrid {
     return false;
   }
 
-  /**
-   * Bites into an excavatable Dirt cell at (x, y).
-   * Decrements soil compaction and clears the cell into walkable Floor when depleted.
-   */
   excavateAt(x: number, y: number, power = 1): ExcavationResult {
     const gx = Math.floor(x);
     const gy = Math.floor(y);
@@ -228,6 +228,7 @@ export class EnvironmentGrid {
 
     if (channel === 'alarm') this.alarmActive = true;
     if (channel === 'dig') this.digActive = true;
+    if (channel === 'brood') this.broodActive = true;
 
     const field = this.getChannelArray(channel);
     const nextVal = field[idx] + amount * (1 - field[idx] * 0.65);
@@ -268,6 +269,7 @@ export class EnvironmentGrid {
       this.foodPheromone[idx] = 0;
       this.alarm[idx] = 0;
       this.digPheromone[idx] = 0;
+      this.broodPheromone[idx] = 0;
     } else if (kind === Terrain.Dirt) {
       this.soil[idx] = compaction;
       this.food[idx] = 0;
@@ -276,6 +278,7 @@ export class EnvironmentGrid {
       this.foodPheromone[idx] = 0;
       this.alarm[idx] = 0;
       this.digPheromone[idx] = 0;
+      this.broodPheromone[idx] = 0;
     } else if (kind === Terrain.Nest) {
       this.soil[idx] = 0;
       this.food[idx] = 0;
@@ -471,12 +474,26 @@ export class EnvironmentGrid {
       this.digActive = anyDig;
     }
 
+    if (this.broodActive) {
+      const broodKeep = Math.max(0, 1 - Math.min(0.08, evaporationRate * 3.5 + 0.015));
+      const anyBrood = this.diffuseChannel(
+        this.broodPheromone,
+        this.broodPheromoneScratch,
+        Math.min(0.32, diffusionRate * 1.25),
+        broodKeep,
+      );
+      tmp = this.broodPheromone;
+      this.broodPheromone = this.broodPheromoneScratch;
+      this.broodPheromoneScratch = tmp;
+      this.broodActive = anyBrood;
+    }
+
     if (this.alarmActive) {
-      const alarmKeep = Math.max(0, 1 - Math.min(0.18, evaporationRate * 8 + 0.018));
+      const alarmKeep = Math.max(0, 1 - Math.min(0.18, evaporationRate * 6.5 + 0.012));
       const anyAlarm = this.diffuseChannel(
         this.alarm,
         this.alarmScratch,
-        Math.min(0.45, diffusionRate * 1.8),
+        Math.min(0.45, diffusionRate * 2.0),
         alarmKeep,
       );
       tmp = this.alarm;
@@ -541,6 +558,8 @@ export class EnvironmentGrid {
         return this.alarm;
       case 'dig':
         return this.digPheromone;
+      case 'brood':
+        return this.broodPheromone;
     }
   }
 }

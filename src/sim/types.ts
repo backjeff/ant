@@ -9,7 +9,11 @@ export type TerrainKind = (typeof Terrain)[keyof typeof Terrain];
 
 export type CargoKind = 'none' | 'food' | 'dirt' | 'debris';
 
-export type PheromoneChannel = 'home' | 'food' | 'alarm' | 'dig';
+export type AntCaste = 'worker' | 'soldier';
+
+export type BroodStage = 'egg' | 'larva' | 'pupa';
+
+export type PheromoneChannel = 'home' | 'food' | 'alarm' | 'dig' | 'brood';
 
 export type AntBehaviorState =
   | 'exploring'
@@ -18,6 +22,8 @@ export type AntBehaviorState =
   | 'digging'
   | 'carrying_dirt'
   | 'cleaning'
+  | 'nursing'
+  | 'defending'
   | 'resting'
   | 'alarmed';
 
@@ -35,10 +41,13 @@ export interface AntennaReading {
   readonly food: number;
   readonly alarm: number;
   readonly dig: number;
+  readonly brood: number;
   readonly blocked: boolean;
   readonly isDirt: boolean;
   readonly hasFood: boolean;
   readonly hasDebris: boolean;
+  readonly hasBrood: boolean;
+  readonly hasIntruder: boolean;
   readonly isNest: boolean;
 }
 
@@ -50,18 +59,21 @@ export interface UnderfootReading {
   readonly food: number;
   readonly alarm: number;
   readonly dig: number;
+  readonly brood: number;
   readonly hasFood: boolean;
   readonly hasDebris: boolean;
+  readonly hasHungryBrood: boolean;
   readonly isNest: boolean;
   /** Tactile openness of immediate 4-connected neighborhood (0..4) */
   readonly openNeighbors: number;
 }
 
 /**
- * Local physical contact reading from an immediately adjacent ant (antennal greeting / trophallaxis).
+ * Local physical contact reading from an immediately adjacent entity.
  */
 export interface ContactReading {
   readonly touchedAnt: boolean;
+  readonly touchedIntruder: boolean;
   readonly otherCarryingFood: boolean;
   readonly otherCargo: CargoKind;
   readonly otherEnergy: number;
@@ -73,6 +85,8 @@ export interface ContactReading {
  * Never contains global coordinates or map knowledge.
  */
 export interface InternalStateReading {
+  readonly caste: AntCaste;
+  readonly hp: number;
   readonly energy: number;
   readonly cargo: CargoKind;
   readonly carryingFood: boolean;
@@ -82,6 +96,7 @@ export interface InternalStateReading {
   readonly age: number;
   readonly foodThreshold: number;
   readonly digThreshold: number;
+  readonly broodThreshold: number;
   readonly wanderNoise: number;
   readonly uTurnTicks: number;
 }
@@ -115,6 +130,8 @@ export interface AntAction {
   readonly pickupDebris: boolean;
   readonly dropCargo: boolean;
   readonly dig: boolean;
+  readonly feedBrood: boolean;
+  readonly attack: boolean;
   readonly emitChannel: PheromoneChannel | null;
   readonly emitAmount: number;
   readonly shareEnergy: boolean;
@@ -124,7 +141,7 @@ export interface AntAction {
 
 /**
  * Pluggable decision interface.
- * Phase 1-3 use BiologicalBrain; Phase 4 can drop in NeuralBrain / NEAT
+ * Phase 1-3 use BiologicalBrain; Phase 4 drops in NeuralBrain / NEAT
  * with the exact same sensory contract.
  */
 export interface AntBrain {
@@ -137,9 +154,12 @@ export interface AntBrain {
  */
 export interface AntAgent {
   readonly id: number;
+  readonly caste: AntCaste;
   x: number;
   y: number;
   angle: number;
+  hp: number;
+  readonly maxHp: number;
   energy: number;
   cargo: CargoKind;
   carryingFood: boolean;
@@ -147,13 +167,44 @@ export interface AntAgent {
   stepsSinceFood: number;
   stepsSinceDig: number;
   age: number;
+  readonly maxAge: number;
   readonly foodThreshold: number;
   readonly digThreshold: number;
+  readonly broodThreshold: number;
   readonly wanderNoise: number;
   uTurnTicks: number;
   state: AntBehaviorState;
   lastSensor: SensorInput | null;
   lastAction: AntAction | null;
+}
+
+export interface QueenEntity {
+  x: number;
+  y: number;
+  angle: number;
+  energy: number;
+  layCooldown: number;
+  eggsLaid: number;
+}
+
+export interface BroodEntity {
+  readonly id: number;
+  x: number;
+  y: number;
+  stage: BroodStage;
+  age: number;
+  fedProgress: number;
+  hunger: number;
+}
+
+export interface IntruderEntity {
+  readonly id: number;
+  x: number;
+  y: number;
+  angle: number;
+  hp: number;
+  readonly maxHp: number;
+  attackCooldown: number;
 }
 
 export interface WorldConfig {
@@ -168,13 +219,22 @@ export interface WorldConfig {
   readonly evaporationRate: number;
   readonly diffusionRate: number;
   readonly exploreNoise: number;
-  readonly nestSpawnCost: number;
+  readonly eggFoodCost: number;
   readonly seed: number;
 }
 
 export interface WorldTelemetry {
   readonly tick: number;
   readonly antCount: number;
+  readonly workerCount: number;
+  readonly soldierCount: number;
+  readonly broodCount: number;
+  readonly eggCount: number;
+  readonly larvaCount: number;
+  readonly pupaCount: number;
+  readonly hatchedCount: number;
+  readonly intruderCount: number;
+  readonly intrudersDefeated: number;
   readonly colonyFood: number;
   readonly totalDelivered: number;
   readonly foodRemaining: number;
@@ -186,6 +246,8 @@ export interface WorldTelemetry {
   readonly returningCount: number;
   readonly diggingCount: number;
   readonly carryingDirtCount: number;
+  readonly nursingCount: number;
+  readonly defendingCount: number;
   readonly alarmedCount: number;
   readonly trophallaxisEvents: number;
 }
@@ -193,8 +255,8 @@ export interface WorldTelemetry {
 export const DEFAULT_WORLD_CONFIG: WorldConfig = {
   width: 200,
   height: 132,
-  initialAnts: 260,
-  maxAnts: 600,
+  initialAnts: 240,
+  maxAnts: 560,
   antSpeed: 0.62,
   maxTurnRate: 0.42,
   antennaReach: 3.5,
@@ -202,6 +264,6 @@ export const DEFAULT_WORLD_CONFIG: WorldConfig = {
   evaporationRate: 0.0045,
   diffusionRate: 0.14,
   exploreNoise: 0.24,
-  nestSpawnCost: 14,
+  eggFoodCost: 4,
   seed: 42019,
 };

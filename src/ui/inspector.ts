@@ -7,6 +7,8 @@ const STATE_LABELS: Record<AntBehaviorState, string> = {
   digging: 'Escavando',
   carrying_dirt: 'Levando Terra',
   cleaning: 'Limpando',
+  nursing: 'Nutrindo Cria',
+  defending: 'Defendendo',
   resting: 'Descansando',
   alarmed: 'Em Alarme',
 };
@@ -25,12 +27,16 @@ function pct(value: number): string {
 
 function renderAntennaCard(title: string, reading: AntennaReading): string {
   let flag = '';
-  if (reading.isDirt) {
+  if (reading.hasIntruder) {
+    flag = '<span class="tactile-flag accent-alarm">Inimigo</span>';
+  } else if (reading.isDirt) {
     flag = '<span class="tactile-flag accent-dirt">Terra</span>';
   } else if (reading.blocked) {
     flag = '<span class="tactile-flag accent-alarm">Rocha</span>';
   } else if (reading.hasFood) {
     flag = '<span class="tactile-flag accent-green">Comida</span>';
+  } else if (reading.hasBrood) {
+    flag = '<span class="tactile-flag accent-brood">Larva</span>';
   } else if (reading.isNest) {
     flag = '<span class="tactile-flag accent-amber">Ninho</span>';
   } else if (reading.hasDebris) {
@@ -55,6 +61,10 @@ function renderAntennaCard(title: string, reading: AntennaReading): string {
         <span class="bar-label">E</span>
         <div class="bar-track"><div class="bar-fill bar-dig" style="width:${pct(reading.dig)}"></div></div>
       </div>
+      <div class="bar-row" title="Feromônio CRIA / LARVA">
+        <span class="bar-label">L</span>
+        <div class="bar-track"><div class="bar-fill bar-brood" style="width:${pct(reading.brood)}"></div></div>
+      </div>
       <div class="bar-row" title="Feromônio ALARME">
         <span class="bar-label">A</span>
         <div class="bar-track"><div class="bar-fill bar-alarm" style="width:${pct(reading.alarm)}"></div></div>
@@ -64,41 +74,37 @@ function renderAntennaCard(title: string, reading: AntennaReading): string {
 }
 
 /**
- * Renders the live local sensory view of a single selected ant (v0.2).
+ * Renders the live local sensory view of a single selected ant (v0.3).
  */
 export function renderAntInspector(container: HTMLElement, ant: AntAgent | null): void {
   if (!ant || !ant.lastSensor || !ant.lastAction) {
     container.innerHTML = `
       <p class="inspector-empty">
-        Clique em qualquer formiga no terreno para visualizar em tempo real exatamente o que
-        suas 3 antenas e sensores táteis captam — sem acesso ao estado global.
+        Clique em qualquer formiga no terreno para visualizar em tempo real o que suas 3 antenas
+        captam (casta, feromônios, tato e ameaças) — sem acesso ao estado global.
       </p>
     `;
     return;
   }
 
-  const { antennae, contact, internal, underfoot } = ant.lastSensor;
+  const { antennae, contact, internal } = ant.lastSensor;
   const action = ant.lastAction;
-  const emitLabel =
-    action.emitChannel === 'food'
-      ? `FOOD (${action.emitAmount.toFixed(2)})`
-      : action.emitChannel === 'home'
-        ? `HOME (${action.emitAmount.toFixed(2)})`
-        : action.emitChannel === 'dig'
-          ? `DIG (${action.emitAmount.toFixed(2)})`
-          : action.emitChannel === 'alarm'
-            ? `ALARM (${action.emitAmount.toFixed(2)})`
-            : 'Nenhum';
-
-  const contactText = contact.touchedAnt
-    ? contact.otherCarryingFood
-      ? 'Com comida'
-      : 'Antenal'
+  const casteLabel = internal.caste === 'soldier' ? 'Soldado' : 'Operária';
+  const emitLabel = action.emitChannel
+    ? `${action.emitChannel.toUpperCase()} (${action.emitAmount.toFixed(2)})`
     : 'Nenhum';
+
+  const contactText = contact.touchedIntruder
+    ? 'Intruso!'
+    : contact.touchedAnt
+      ? contact.otherCarryingFood
+        ? 'Com comida'
+        : 'Antenal'
+      : 'Nenhum';
 
   container.innerHTML = `
     <div class="ant-header">
-      <span class="ant-id">Formiga #${ant.id}</span>
+      <span class="ant-id">#${ant.id} · ${casteLabel}</span>
       <span class="state-tag" data-state="${ant.state}">${STATE_LABELS[ant.state]}</span>
     </div>
 
@@ -114,20 +120,20 @@ export function renderAntInspector(container: HTMLElement, ant: AntAgent | null)
         <span class="kv-val">${Math.round(internal.energy * 100)}%</span>
       </div>
       <div class="kv-item">
+        <span class="kv-key">Vida</span>
+        <span class="kv-val">${Math.round(internal.hp * 100)}%</span>
+      </div>
+      <div class="kv-item">
         <span class="kv-key">Carga</span>
         <span class="kv-val">${CARGO_LABELS[internal.cargo]}</span>
       </div>
       <div class="kv-item">
-        <span class="kv-key">Espaço</span>
-        <span class="kv-val">${underfoot.openNeighbors}/4 livre</span>
-      </div>
-      <div class="kv-item">
-        <span class="kv-key">Limiar escav.</span>
-        <span class="kv-val">${internal.digThreshold.toFixed(2)}</span>
-      </div>
-      <div class="kv-item">
         <span class="kv-key">Contato</span>
         <span class="kv-val">${contactText}</span>
+      </div>
+      <div class="kv-item">
+        <span class="kv-key">Lim. cria</span>
+        <span class="kv-val">${internal.broodThreshold.toFixed(2)}</span>
       </div>
       <div class="kv-item">
         <span class="kv-key">Secreção</span>
@@ -136,7 +142,7 @@ export function renderAntInspector(container: HTMLElement, ant: AntAgent | null)
     </div>
 
     <p class="isolation-note">
-      Sem GPS nem planta baixa: túneis e trilhas emergem apenas destes 4 canais químicos (C/F/E/A) e tato local.
+      Sem chefe nem radar global: castas, nutrição da cria e contra-ataque emergem só dos 5 sinais locais (C/F/E/L/A).
     </p>
   `;
 }

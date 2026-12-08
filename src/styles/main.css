@@ -17,6 +17,7 @@
   --accent-home: #47b5e6;
   --accent-dig: #34d399;
   --accent-dirt: #c88b55;
+  --accent-brood: #f3d2a2;
   --accent-alarm: #e25347;
 
   --radius-sm: 6px;
@@ -76,6 +77,10 @@ body {
 
 .accent-dirt {
   color: var(--accent-dirt);
+}
+
+.accent-brood {
+  color: var(--accent-brood);
 }
 
 .accent-alarm {
@@ -335,6 +340,11 @@ body {
   background: #7c7268;
 }
 
+.dot-intruder {
+  background: #b91c1c;
+  box-shadow: 0 0 0 1px rgba(248, 113, 113, 0.7);
+}
+
 .dot-debris {
   background: #c89d66;
 }
@@ -431,6 +441,10 @@ body {
 
 .swatch-dig {
   background: var(--accent-dig);
+}
+
+.swatch-brood {
+  background: var(--accent-brood);
 }
 
 .swatch-dirt {
@@ -546,6 +560,12 @@ body {
   border-color: rgba(52, 211, 153, 0.45);
 }
 
+.state-tag[data-state='nursing'] {
+  color: var(--accent-brood);
+  border-color: rgba(243, 210, 162, 0.45);
+}
+
+.state-tag[data-state='defending'],
 .state-tag[data-state='alarmed'] {
   color: var(--accent-alarm);
   border-color: rgba(226, 83, 71, 0.5);
@@ -627,6 +647,10 @@ body {
 
 .bar-dig {
   background: var(--accent-dig);
+}
+
+.bar-brood {
+  background: var(--accent-brood);
 }
 
 .bar-alarm {
