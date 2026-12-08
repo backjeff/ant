@@ -1217,16 +1217,24 @@ export class FormicariumRenderer {
     const unit = Math.min(this.scaleX, this.scaleY);
     const size = Math.max(22, unit * 5.6);
     const half = size * 0.5;
+    const invZ = 1 / Math.sqrt(this.zoom);
 
     ctx.save();
     ctx.translate(px, py);
 
-    if (q.isRelocating) {
-      const invZ = 1 / Math.sqrt(this.zoom);
+    const statusTag = !q.alive
+      ? { text: 'Rainha morreu', ring: 'rgba(255, 42, 42, 0.9)', color: '#ff6b6b' }
+      : q.isRelocating
+        ? { text: 'Rainha migrando', ring: 'rgba(250, 204, 21, 0.88)', color: '#fde047' }
+        : q.energy < 0.34
+          ? { text: 'Rainha com fome', ring: 'rgba(255, 112, 42, 0.9)', color: '#fb923c' }
+          : null;
+
+    if (statusTag) {
       ctx.beginPath();
       ctx.arc(0, 0, half * 0.9, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(235, 174, 72, 0.85)';
-      ctx.lineWidth = 1.4 * invZ;
+      ctx.strokeStyle = statusTag.ring;
+      ctx.lineWidth = 1.5 * invZ;
       ctx.setLineDash([3, 3]);
       ctx.stroke();
       ctx.setLineDash([]);
@@ -1234,20 +1242,25 @@ export class FormicariumRenderer {
       const fontSize = Math.max(7.5, 9.5 * invZ);
       ctx.font = `600 ${fontSize}px Inter, -apple-system, sans-serif`;
       ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(19, 17, 15, 0.82)';
-      const tagW = 84 * invZ;
+      ctx.fillStyle = 'rgba(13, 17, 26, 0.86)';
+      const tagW = 88 * invZ;
       const tagH = 13 * invZ;
       ctx.fillRect(-tagW / 2, -half * 0.9 - tagH - 3, tagW, tagH);
-      ctx.fillStyle = '#f5c76e';
-      ctx.fillText('Rainha migrando', 0, -half * 0.9 - 5.5 * invZ);
+      ctx.fillStyle = statusTag.color;
+      ctx.fillText(statusTag.text, 0, -half * 0.9 - 5.5 * invZ);
+    }
+
+    if (!q.alive) {
+      ctx.globalAlpha = 0.42;
     }
 
     ctx.rotate(q.angle);
-    const sprite = q.isRelocating
-      ? (animTick & 1) === 0
-        ? this.sprites.queenWalkA
-        : this.sprites.queenWalkB
-      : this.sprites.queenRest;
+    const sprite =
+      q.alive && q.isRelocating
+        ? (animTick & 1) === 0
+          ? this.sprites.queenWalkA
+          : this.sprites.queenWalkB
+        : this.sprites.queenRest;
     ctx.drawImage(sprite, -half, -half, size, size);
     ctx.restore();
   }

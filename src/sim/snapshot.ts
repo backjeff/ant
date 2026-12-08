@@ -25,6 +25,7 @@ export const STATE_TO_CODE: Record<AntBehaviorState, number> = {
   storing_seed: 10,
   moving_brood: 11,
   drinking: 12,
+  eating: 13,
 };
 
 export const CARGO_TO_CODE: Record<CargoKind, number> = {

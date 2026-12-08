@@ -208,12 +208,14 @@ export class NeuralBrain implements AntBrain {
         pickupFood: false,
         pickupStoredSeed: false,
         storeSeed: false,
+        eatFood: false,
         pickupDebris: false,
         pickupBrood: false,
         dropCargo: false,
         drinkWater: false,
         dig: false,
         feedBrood: false,
+        feedQueen: false,
         attack: false,
         emitChannel: internal.cargo === 'food' ? 'food' : 'home',
         emitAmount: internal.cargo === 'food' ? 0.75 : 0.25,
@@ -327,25 +329,34 @@ export class NeuralBrain implements AntBrain {
       stateLabel = 'following_food';
     }
 
+    const eatFood =
+      internal.energy < 0.6 &&
+      (underfoot.hasStoredSeed || underfoot.isNest || (internal.energy < 0.35 && underfoot.hasFood));
+    const feedQueen =
+      underfoot.hasHungryQueen &&
+      (internal.cargo === 'food' || internal.energy > 0.45 || internal.hydration > 0.55);
+
     return {
       turnDelta,
       speedFactor,
       pickupFood,
       pickupStoredSeed: false,
       storeSeed,
+      eatFood,
       pickupDebris,
       pickupBrood: false,
       dropCargo,
       drinkWater,
       dig,
       feedBrood,
+      feedQueen,
       attack,
       emitChannel,
       emitAmount,
-      shareEnergy: contact.touchedAnt && internal.energy > 0.72 && contact.otherEnergy < 0.48,
+      shareEnergy: contact.touchedAnt && internal.energy > 0.58 && contact.otherEnergy < internal.energy - 0.14,
       exciteNeighbors: internal.cargo === 'food',
       triggerUTurn,
-      stateLabel,
+      stateLabel: eatFood ? 'eating' : feedQueen ? 'nursing' : stateLabel,
     };
   }
 }

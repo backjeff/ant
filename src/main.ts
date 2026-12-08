@@ -47,7 +47,9 @@ const statNursing = requireEl<HTMLElement>('stat-nursing');
 const statCleaning = requireEl<HTMLElement>('stat-cleaning');
 const statDefending = requireEl<HTMLElement>('stat-defending');
 const statDeliveredDug = requireEl<HTMLElement>('stat-delivered-dug');
+const statNutrition = requireEl<HTMLElement>('stat-nutrition');
 const statLifecycle = requireEl<HTMLElement>('stat-lifecycle');
+const statDeaths = requireEl<HTMLElement>('stat-deaths');
 
 const inspectorBody = requireEl<HTMLElement>('ant-inspector-body');
 const btnInstallPwa = requireEl<HTMLButtonElement>('btn-install-pwa');
@@ -247,7 +249,7 @@ function activateBrain(mode: 'bio' | 'neural', genome?: NeuralGenomeJSON): void 
     postSim({ type: 'setBrain', mode: 'bio' });
     btnBrainBio.classList.add('active');
     btnBrainNeural.classList.remove('active');
-    activeBrainLabel.textContent = 'Messor barbarus v0.9';
+    activeBrainLabel.textContent = 'Messor barbarus v0.10';
   } else {
     postSim({ type: 'setBrain', mode: 'neural', genome });
     btnBrainNeural.classList.add('active');
@@ -301,9 +303,11 @@ function syncTelemetryUI(snap: WorldSnapshot): void {
   metricAnts.textContent = `${t.workerCount}/${t.soldierCount}`;
   metricBrood.textContent = `${t.eggCount}·${t.larvaCount}·${t.pupaCount}`;
   metricSeeds.textContent = String(t.storedSeeds);
-  metricQueenClimate.textContent = t.queenRelocating
-    ? `Migrando · ${Math.round(t.queenHumidity * 100)}%`
-    : `${Math.round(t.queenHumidity * 100)}% · ${t.queenTempC.toFixed(0)}°C`;
+  metricQueenClimate.textContent = !t.queenAlive
+    ? 'Morta ☠'
+    : t.queenRelocating
+      ? `Migrando · ⚡${Math.round(t.queenEnergy * 100)}%`
+      : `⚡${Math.round(t.queenEnergy * 100)}% · ${Math.round(t.queenHumidity * 100)}%UR`;
   metricTicks.textContent = t.tick.toLocaleString('pt-BR');
 
   statReserveOutworld.textContent = `${t.restingCount} / ${t.scoutsOutCount}`;
@@ -312,7 +316,9 @@ function syncTelemetryUI(snap: WorldSnapshot): void {
   statCleaning.textContent = `${t.carryingDirtCount} / ${t.trashExported}`;
   statDefending.textContent = String(t.defendingCount + t.alarmedCount);
   statDeliveredDug.textContent = `${t.totalDelivered} / ${t.cellsDug}`;
+  statNutrition.textContent = `${t.seedsMilled} / ${t.trophallaxisEvents}`;
   statLifecycle.textContent = `${t.hatchedCount} / ${t.intrudersDefeated}`;
+  statDeaths.textContent = `${t.starvedCount}·${t.dehydratedCount}·${t.totalDeaths}`;
 
   const msLabel = snap.tickMs > 0 ? `${snap.tickMs.toFixed(1)}ms` : '0.1ms';
   const offlineTag = offlineReady ? ' · Offline' : '';

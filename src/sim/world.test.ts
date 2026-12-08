@@ -9,12 +9,14 @@ function noopAction(stateLabel: AntAction['stateLabel'] = 'exploring'): AntActio
     pickupFood: false,
     pickupStoredSeed: false,
     storeSeed: false,
+    eatFood: false,
     pickupDebris: false,
     pickupBrood: false,
     dropCargo: false,
     drinkWater: false,
     dig: false,
     feedBrood: false,
+    feedQueen: false,
     attack: false,
     emitChannel: null,
     emitAmount: 0,
@@ -211,4 +213,30 @@ describe('AntColonyWorld biological simulation (v0.7)', () => {
     expect(world.grid.samplePheromone('dig', 60, 60)).toBeLessThan(beforeDig);
     expect(world.grid.samplePheromone('brood', 70, 70)).toBeLessThan(beforeBrood);
   });
+
+  it('causes real starvation and deaths when a colony has no food', () => {
+    const starving = new AntColonyWorld({ initialAnts: 80, seed: 31415 }, undefined, 'messor_formicarium');
+    starving.grid.food.fill(0);
+    starving.colonyFood = 0;
+
+    for (let i = 0; i < 3200; i++) {
+      starving.tick();
+    }
+    const starvedTelemetry = starving.getTelemetry();
+    expect(starvedTelemetry.starvedCount).toBeGreaterThan(5);
+    expect(starvedTelemetry.totalDeaths).toBeGreaterThan(5);
+    expect(starvedTelemetry.antCount).toBeLessThan(75);
+  }, 15000);
+
+  it('sustains a fed colony via physical seed milling, trophallaxis, and Queen/brood feeding', () => {
+    const fed = new AntColonyWorld({ initialAnts: 200, seed: 42019 }, undefined, 'messor_formicarium');
+    for (let i = 0; i < 1600; i++) {
+      fed.tick();
+    }
+    const fedTelemetry = fed.getTelemetry();
+    expect(fedTelemetry.queenAlive).toBe(true);
+    expect(fedTelemetry.seedsMilled).toBeGreaterThan(0);
+    expect(fedTelemetry.trophallaxisEvents).toBeGreaterThan(0);
+    expect(fedTelemetry.hatchedCount).toBeGreaterThan(0);
+  }, 15000);
 });

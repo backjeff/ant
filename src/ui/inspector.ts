@@ -5,6 +5,7 @@ const STATE_LABELS: Record<AntBehaviorState, string> = {
   following_food: 'Seguindo Trilha',
   returning_home: 'Levando Semente',
   storing_seed: 'Estocando Celeiro',
+  eating: 'Comendo / Moendo',
   moving_brood: 'Movendo Cria',
   drinking: 'Bebendo Água',
   digging: 'Escavando',

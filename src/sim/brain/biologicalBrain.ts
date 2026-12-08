@@ -9,12 +9,14 @@ function idleAction(
     pickupFood: false,
     pickupStoredSeed: false,
     storeSeed: false,
+    eatFood: false,
     pickupDebris: false,
     pickupBrood: false,
     dropCargo: false,
     drinkWater: false,
     dig: false,
     feedBrood: false,
+    feedQueen: false,
     attack: false,
     emitChannel: null,
     emitAmount: 0,
@@ -26,16 +28,15 @@ function idleAction(
 }
 
 /**
- * Pure biological reactive + finite-state + Braitenberg antenna brain (v0.7 — Messor barbarus).
+ * Pure biological reactive + finite-state + Braitenberg antenna brain (v0.10 — Messor barbarus).
  *
  * Imports ONLY `SensorInput` and `AntAction` types.
  * Zero access to world state, global coordinates, or chamber labels.
- * Emergent chamber allocation & efficient foraging arise strictly from local
- * humidity, temperature, light, enclosure, 5 pheromone channels, inactive nest reserve,
- * scout thigmotaxis, and Deborah Gordon's encounter-based recruitment.
+ * Emergent chamber allocation, physical seed-milling nutrition, trophallaxis,
+ * Queen/larva feeding, and survival arise strictly from local cues.
  */
 export class BiologicalBrain implements AntBrain {
-  readonly name = 'Messor barbarus v0.7 (Reserva + Batedoras)';
+  readonly name = 'Messor barbarus v0.10 (Sobrevivência Real)';
 
   decide(input: SensorInput): AntAction {
     const { antennae, underfoot, contact, internal, randomA, randomB } = input;
@@ -44,8 +45,8 @@ export class BiologicalBrain implements AntBrain {
 
     const shareEnergy =
       contact.touchedAnt &&
-      ((internal.energy > 0.72 && contact.otherEnergy < 0.48) ||
-        (internal.hydration > 0.72 && contact.otherHydration < 0.48));
+      ((internal.energy > 0.56 && contact.otherEnergy < internal.energy - 0.14) ||
+        (internal.hydration > 0.58 && contact.otherHydration < internal.hydration - 0.14));
 
     // 1. Direct local intruder detection (highest priority)
     const seesIntruder =
@@ -278,21 +279,53 @@ export class BiologicalBrain implements AntBrain {
       });
     }
 
-    // 7. Drinking water if thirsty and standing on or touching water
-    if (internal.hydration < 0.75 && underfoot.hasWater) {
+    // 7. Drinking water if thirsty and standing on water
+    if (internal.hydration < 0.85 && underfoot.hasWater) {
       return idleAction({
         turnDelta: (randomA - 0.5) * 0.3,
-        speedFactor: 0.15,
+        speedFactor: 0.14,
         drinkWater: true,
         stateLabel: 'drinking',
       });
     }
 
-    // 8. Nurse feeding hungry larvae underfoot
+    // 7b. Physical mouth-to-mouth feeding/hydrating of the Queen when right beside her!
+    if (
+      underfoot.hasHungryQueen &&
+      (internal.cargo === 'food' || internal.energy > 0.44 || internal.hydration > 0.52)
+    ) {
+      return idleAction({
+        turnDelta: (randomA - 0.5) * 0.3,
+        speedFactor: 0.14,
+        feedQueen: true,
+        emitChannel: 'home',
+        emitAmount: 0.28,
+        stateLabel: 'nursing',
+      });
+    }
+
+    // 7c. Physical seed milling ("ant bread") & eating at dry granaries or stocked nest store
+    //     Both Workers AND Majors mill stored seeds to refill their social stomachs!
+    const wantsGranaryMeal =
+      underfoot.hasStoredSeed &&
+      (internal.energy < 0.64 || (isSoldier && internal.energy < 0.84 && randomB < 0.25));
+    const starvingOnOutworldFood = internal.energy < 0.34 && underfoot.hasFood;
+
+    if (internal.cargo === 'none' && (wantsGranaryMeal || starvingOnOutworldFood)) {
+      return idleAction({
+        turnDelta: (randomA - 0.5) * 0.25,
+        speedFactor: 0.12,
+        eatFood: true,
+        shareEnergy,
+        stateLabel: 'eating',
+      });
+    }
+
+    // 8. Nurse feeding hungry larvae underfoot (spends nurse's own real energy or carried food!)
     if (
       !isSoldier &&
       underfoot.hasHungryBrood &&
-      (internal.energy > 0.48 || internal.cargo === 'food')
+      (internal.energy > 0.42 || internal.cargo === 'food')
     ) {
       return idleAction({
         turnDelta: (randomA - 0.5) * 0.35,
@@ -603,29 +636,60 @@ export class BiologicalBrain implements AntBrain {
       });
     }
 
-    // Rest briefly in nest / dark humid core if energy depleted
-    if ((underfoot.isNest || (underfoot.home > 0.72 && underfoot.light < 0.25)) && internal.energy < 0.42) {
-      return idleAction({
-        turnDelta: (randomA - 0.5) * 0.4,
-        speedFactor: 0.14,
-        emitChannel: 'home',
-        emitAmount: 0.22,
-        stateLabel: 'resting',
-      });
+    const isHungry = internal.energy < 0.54;
+    const isStarving = internal.energy < 0.36;
+    const isThirsty = internal.hydration < 0.42;
+
+    // 16b. Hungry ant (worker or Major): turn directly toward sensed stored granary seeds to eat/mill!
+    if (isHungry || (isSoldier && internal.energy < 0.72)) {
+      if (center.hasStoredSeed) {
+        return idleAction({ turnDelta: wallBias, speedFactor: 1.0, shareEnergy, stateLabel: 'eating' });
+      }
+      if (left.hasStoredSeed && !right.hasStoredSeed) {
+        return idleAction({ turnDelta: -0.38 + wallBias, speedFactor: 0.96, shareEnergy, stateLabel: 'eating' });
+      }
+      if (right.hasStoredSeed && !left.hasStoredSeed) {
+        return idleAction({ turnDelta: 0.38 + wallBias, speedFactor: 0.96, shareEnergy, stateLabel: 'eating' });
+      }
     }
 
     const homeAmount = this.homeDeposit(internal.stepsSinceNest);
     const maxFoodPheromone = Math.max(left.food, center.food, right.food);
     const isRecruited = internal.forageExcitement >= internal.recruitThreshold;
-    const isActiveForager = internal.isScout || isRecruited;
+    // Famine or severe thirst naturally wakes reserve workers to seek food/water outside!
+    const isActiveForager = internal.isScout || isRecruited || isStarving || isThirsty;
     const facingBrightOutworld =
       underfoot.light < 0.34 && (center.light > 0.36 || left.light > 0.42 || right.light > 0.42);
     const inCoveredNest = underfoot.light < 0.24 && !underfoot.isNest;
     const inBrightOutworld = underfoot.light > 0.52;
 
-    // Soldiers / Majors: guard dark nest & granaries (avoid wandering randomly into sunlit Outworld unless alarmed)
+    // 16c. Hungry ant inside a humid chamber -> drift toward drier dark chambers (where granaries live!)
+    if (isHungry && !isStarving && inCoveredNest && underfoot.humidity > 0.46) {
+      const dryGranaryScore = (a: AntennaReading): number =>
+        a.blocked || a.light > 0.36 ? 0 : Math.max(0, 0.85 - a.humidity) + (a.hasStoredSeed ? 0.8 : 0);
+      const dryTurn = this.steerAlongGradient(
+        dryGranaryScore(left),
+        dryGranaryScore(center),
+        dryGranaryScore(right),
+        Math.max(0, 0.85 - underfoot.humidity),
+        0.01,
+        internal.wanderNoise * 0.6,
+        randomA,
+        randomB,
+      );
+      return idleAction({
+        turnDelta: dryTurn + wallBias,
+        speedFactor: 0.92,
+        emitChannel: 'home',
+        emitAmount: homeAmount * 0.35,
+        shareEnergy,
+        stateLabel: 'eating',
+      });
+    }
+
+    // Soldiers / Majors: guard dark nest & mill seeds in dry granaries (avoid sunlit Outworld unless alarmed/thirsty)
     if (isSoldier) {
-      if (facingBrightOutworld) {
+      if (facingBrightOutworld && !isThirsty && !isStarving) {
         return idleAction({
           turnDelta: randomB < 0.5 ? -0.55 : 0.55,
           speedFactor: 0.12,
@@ -635,7 +699,7 @@ export class BiologicalBrain implements AntBrain {
           stateLabel: 'resting',
         });
       }
-      if (inCoveredNest && underfoot.openNeighbors >= 3 && randomB < 0.68) {
+      if (!isHungry && !isThirsty && inCoveredNest && underfoot.openNeighbors >= 3 && randomB < 0.66) {
         return idleAction({
           turnDelta: (randomA - 0.5) * 0.22,
           speedFactor: 0.06,
@@ -644,7 +708,10 @@ export class BiologicalBrain implements AntBrain {
         });
       }
       let patrolTurn = (randomA - 0.5) * 2 * internal.wanderNoise * 0.9;
-      if (inBrightOutworld || (underfoot.home < 0.04 && Math.max(left.home, center.home, right.home) > 0.01)) {
+      if (
+        (inBrightOutworld && !isThirsty && !isStarving) ||
+        (underfoot.home < 0.04 && Math.max(left.home, center.home, right.home) > 0.01)
+      ) {
         patrolTurn = this.steerAlongGradient(
           left.home + (inBrightOutworld ? Math.max(0, underfoot.light - left.light) : 0),
           center.home + (inBrightOutworld ? Math.max(0, underfoot.light - center.light) : 0),
@@ -730,9 +797,9 @@ export class BiologicalBrain implements AntBrain {
     }
 
     // --- Biological Foraging Economy (Charbonneau & Dornhaus + Deborah Gordon) ---
-    // 1. Vestibule Gate: un-recruited reserve workers wait calmly in the dark entrance vestibule
+    // 1. Vestibule Gate: well-fed un-recruited reserve workers wait calmly in the dark vestibule
     //    instead of wasting water/energy wandering randomly into the bright dry Outworld!
-    if (!isActiveForager && facingBrightOutworld) {
+    if (!isActiveForager && !isHungry && facingBrightOutworld) {
       const awayTurn =
         left.light < right.light - 0.05
           ? -0.45
@@ -749,9 +816,9 @@ export class BiologicalBrain implements AntBrain {
       });
     }
 
-    // 2. Inactive Nest Reserve: ~60% of colony rests calmly inside dark chambers until recruited
-    //    by antennal encounters or a scout's FOOD trail (saving water & energy).
-    if (!isActiveForager && inCoveredNest && underfoot.openNeighbors >= 3) {
+    // 2. Inactive Nest Reserve: well-fed workers rest calmly inside dark chambers (low basal metabolism)
+    //    until recruited by antennal encounters, a scout's FOOD trail, or hunger/thirst.
+    if (!isActiveForager && !isHungry && inCoveredNest && underfoot.openNeighbors >= 3) {
       const gentleShuffle = randomB < 0.12;
       return idleAction({
         turnDelta: (randomA - 0.5) * (gentleShuffle ? 0.55 : 0.16),
@@ -761,7 +828,7 @@ export class BiologicalBrain implements AntBrain {
       });
     }
 
-    // 3. Un-recruited worker left out in bright Outworld after food runs out -> return inside to rest!
+    // 3. Un-recruited well-fed worker left out in bright Outworld after food runs out -> return inside to rest!
     if (!isActiveForager && inBrightOutworld) {
       const returnTurn = this.steerAlongGradient(
         left.home * 1.4 + Math.max(0, underfoot.light - left.light) * 1.6,

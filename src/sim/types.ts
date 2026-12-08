@@ -20,6 +20,7 @@ export type AntBehaviorState =
   | 'following_food'
   | 'returning_home'
   | 'storing_seed'
+  | 'eating'
   | 'moving_brood'
   | 'drinking'
   | 'digging'
@@ -81,6 +82,8 @@ export interface UnderfootReading {
   readonly hasDebris: boolean;
   readonly hasHungryBrood: boolean;
   readonly hasMisplacedBrood: boolean;
+  /** True only when physically beside a living hungry or thirsty Queen (strictly local contact) */
+  readonly hasHungryQueen: boolean;
   readonly isNest: boolean;
   /** Tactile openness of immediate 4-connected neighborhood (0..4) */
   readonly openNeighbors: number;
@@ -158,12 +161,14 @@ export interface AntAction {
   readonly pickupFood: boolean;
   readonly pickupStoredSeed: boolean;
   readonly storeSeed: boolean;
+  readonly eatFood: boolean;
   readonly pickupDebris: boolean;
   readonly pickupBrood: boolean;
   readonly dropCargo: boolean;
   readonly drinkWater: boolean;
   readonly dig: boolean;
   readonly feedBrood: boolean;
+  readonly feedQueen: boolean;
   readonly attack: boolean;
   readonly emitChannel: PheromoneChannel | null;
   readonly emitAmount: number;
@@ -222,6 +227,8 @@ export interface QueenEntity {
   y: number;
   angle: number;
   energy: number;
+  hydration: number;
+  alive: boolean;
   layCooldown: number;
   eggsLaid: number;
   isRelocating: boolean;
@@ -235,6 +242,7 @@ export interface BroodEntity {
   age: number;
   fedProgress: number;
   hunger: number;
+  starveTicks: number;
 }
 
 export interface IntruderEntity {
@@ -278,6 +286,7 @@ export interface WorldTelemetry {
   readonly intrudersDefeated: number;
   readonly colonyFood: number;
   readonly storedSeeds: number;
+  readonly seedsMilled: number;
   readonly totalDelivered: number;
   readonly foodRemaining: number;
   readonly cellsDug: number;
@@ -286,7 +295,13 @@ export interface WorldTelemetry {
   readonly queenHumidity: number;
   readonly queenTempC: number;
   readonly queenLight: number;
+  readonly queenEnergy: number;
+  readonly queenAlive: boolean;
   readonly queenRelocating: boolean;
+  readonly starvedCount: number;
+  readonly dehydratedCount: number;
+  readonly broodStarvedCount: number;
+  readonly totalDeaths: number;
   readonly restingCount: number;
   readonly scoutsOutCount: number;
   readonly carryingCount: number;
