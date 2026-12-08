@@ -40,6 +40,8 @@ npm test       # Executa testes de isolamento sensorial, determinismo e forragea
 npm run build  # Verifica tipos (tsc) e gera o bundle de produção em dist/
 ```
 
-## Próxima fase (ML / Neuroevolução)
+## Roadmap
+
+Veja o plano completo das fases (escavação de túneis, castas, neuroevolução offline e escala) em [ROADMAP.md](./ROADMAP.md).
 
 O motor de simulação é headless e desacoplado da interface. Para experimentar redes neurais ou neuroevolução (NEAT / algoritmos genéticos), implemente a interface `AntBrain` (`decide(input: SensorInput): AntAction`) e injete via `world.setBrain(...)`.

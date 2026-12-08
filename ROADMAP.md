@@ -1,0 +1,39 @@
+# Roadmap — Formicarium
+
+Plano evolutivo do **Formicarium**, ordenado para que cada fase construa a base biológica e arquitetônica da seguinte sem retrabalho.
+
+---
+
+## Fase 1 — MVP Biológico *(Concluída — v0.1)*
+* Motor *headless* determinístico com isolamento sensorial estrito (`SensorInput -> AntBrain -> AntAction`).
+* 3 canais de feromônio em *double-buffer* (`HOME`, `FOOD`, `ALARM`), grade espacial `O(1)` e trofalaxia por contato.
+* Cérebro reativo biológico (antenas Braitenberg + FSM + variação individual de limiares), 3 cenários e inspetor individual em tempo real.
+
+## Fase 2 — Terreno Escavável e Estigmergia Arquitetônica *(Em progresso — v0.2)*
+* **Objetivo:** enriquecer o ambiente físico antes de adicionar castas especializadas ou treinar modelos de ML.
+* **Entregas:**
+  * Células de **terra escavável** (com compactação), **rocha impenetrável** e **detritos/terra solta**.
+  * Ações locais de escavar, carregar grão de terra/detrito e depositar em áreas abertas ou pilhas existentes.
+  * Novo canal de feromônio de escavação (`DIG`) para coordenação emergente de túneis e câmaras sem planta baixa central.
+  * Novo cenário **Subterrâneo Escavável** + ferramentas de pincel para terra e detritos.
+
+## Fase 3 — Ciclo de Vida, Castas e Divisão Natural de Trabalho *(v0.3)*
+* **Objetivo:** dar propósito biológico real às tarefas internas e externas da colônia.
+* **Entregas:**
+  * **Rainha e cria** (ovos → larvas → pupas → operárias), com feromônio local de fome da cria (`BROOD`).
+  * **Divisão de trabalho emergente** via *Response Threshold Model* (Forrageadoras, Escavadoras, Nutrizes, Faxineiras/Coveiras e Soldados).
+  * **Eventos de ameaça** (intrusos ou colônia rival opcional) dando função defensiva prática ao feromônio `ALARM`.
+
+## Fase 4 — Cérebro Neural & Neuroevolução Offline *(v0.4)*
+* **Objetivo:** evoluir comportamentos coletivos com Machine Learning mantendo 100% do isolamento sensorial.
+* **Entregas:**
+  * `NeuralBrain` implementando a mesma interface `AntBrain` (mini rede neural MLP ou RNN leve com memória interna curta sobre `SensorInput` vetorizado).
+  * **Neuroevolução por colônia** (Algoritmo Genético / NEAT) rodando em *Web Worker* acelerado, avaliando *fitness* coletivo (sobrevivência, estoque de comida e cria).
+  * Exportação/importação de genomas em JSON e modo comparativo entre gerações ou contra o `BiologicalBrain`.
+
+## Fase 5 — Escala, Performance e Experiência Offline/Mobile *(v0.5)*
+* **Objetivo:** escalar a simulação e torná-la instalável e fluida em qualquer dispositivo.
+* **Entregas:**
+  * **Web Worker dedicado** separando simulação/evolução da thread de renderização.
+  * **PWA offline** (Manifest + Service Worker) e publicação opcional no GitHub Pages para instalar direto no smartphone.
+  * *(Opcional para 10.000+ formigas)* Aceleração de feromônios em **WebGPU** ou núcleo em **Rust/WASM** preservando a interface em TypeScript.
