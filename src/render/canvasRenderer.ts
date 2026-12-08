@@ -1,3 +1,4 @@
+import { ANT_PACK_STRIDE, STATE_TO_CODE, type WorldSnapshot } from '../sim/snapshot.ts';
 import { Terrain, type AntAgent, type BroodEntity, type IntruderEntity, type QueenEntity } from '../sim/types.ts';
 import type { AntColonyWorld } from '../sim/world.ts';
 
@@ -18,10 +19,9 @@ export interface BrushPreview {
 }
 
 /**
- * High-DPI Canvas 2D renderer for the digital formicarium (v0.3).
- * Renders stratified excavatable earth, basalt rock, loose spoil mounds,
- * 5 pheromone channels, Queen, brood stages (eggs/larvae/pupae),
- * polymorphic workers & soldiers, predatory intruders, and live local sensors.
+ * High-DPI Canvas 2D renderer for the digital formicarium (v0.5).
+ * Supports both direct `AntColonyWorld` rendering and zero-jank
+ * transferable `WorldSnapshot` frames streamed from `simWorker.ts`.
  */
 export class FormicariumRenderer {
   private readonly canvas: HTMLCanvasElement;
@@ -75,8 +75,8 @@ export class FormicariumRenderer {
   resize(): void {
     const rect = this.canvas.getBoundingClientRect();
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const displayW = Math.max(320, Math.floor(rect.width));
-    const displayH = Math.max(220, Math.floor(rect.height));
+    const displayW = Math.max(280, Math.floor(rect.width));
+    const displayH = Math.max(180, Math.floor(rect.height));
 
     this.canvas.width = Math.floor(displayW * this.dpr);
     this.canvas.height = Math.floor(displayH * this.dpr);
@@ -95,13 +95,26 @@ export class FormicariumRenderer {
     };
   }
 
-  render(
-    world: AntColonyWorld,
+  renderSnapshot(
+    snap: WorldSnapshot,
     layers: RenderLayers,
-    selectedAntId: number | null,
     brush: BrushPreview | null,
   ): void {
-    this.updateFieldBuffer(world, layers);
+    this.updateFieldArrays(
+      snap.terrain,
+      snap.soil,
+      snap.food,
+      snap.debris,
+      snap.home,
+      snap.foodPheromone,
+      snap.digPheromone,
+      snap.broodPheromone,
+      snap.alarm,
+      snap.nestX,
+      snap.nestY,
+      snap.nestRadius,
+      layers,
+    );
 
     const ctx = this.ctx;
     ctx.save();
@@ -113,33 +126,39 @@ export class FormicariumRenderer {
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(this.fieldCanvas, 0, 0, displayW, displayH);
 
-    this.drawNestRim(ctx, world);
+    this.drawNestRimCoords(ctx, snap.nestX, snap.nestY, snap.nestRadius);
 
-    // Draw nursery brood (eggs, larvae, pupae)
-    for (let i = 0; i < world.brood.length; i++) {
-      this.drawBrood(ctx, world.brood[i]);
+    for (let i = 0; i < snap.brood.length; i++) {
+      this.drawBrood(ctx, snap.brood[i]);
     }
 
-    // Draw Queen in nest chamber
-    this.drawQueen(ctx, world.queen);
+    this.drawQueen(ctx, snap.queen);
 
-    // Draw predatory intruders
-    for (let i = 0; i < world.intruders.length; i++) {
-      this.drawIntruder(ctx, world.intruders[i]);
+    for (let i = 0; i < snap.intruders.length; i++) {
+      this.drawIntruder(ctx, snap.intruders[i]);
     }
 
-    // Draw workers & soldiers
-    let selectedAnt: AntAgent | null = null;
-    for (let i = 0; i < world.ants.length; i++) {
-      const ant = world.ants[i];
-      if (ant.id === selectedAntId) {
-        selectedAnt = ant;
-      }
-      this.drawAnt(ctx, ant, ant.id === selectedAntId);
+    const selId = snap.selectedAnt?.id ?? -1;
+    const packed = snap.packedAnts;
+    for (let i = 0; i < snap.antCount; i++) {
+      const base = i * ANT_PACK_STRIDE;
+      const id = packed[base];
+      const x = packed[base + 1];
+      const y = packed[base + 2];
+      const angle = packed[base + 3];
+      const isSoldier = packed[base + 4] === 1;
+      const cargoCode = packed[base + 5];
+      const stateCode = packed[base + 6];
+      this.drawPackedAnt(ctx, x, y, angle, isSoldier, cargoCode, stateCode, id === selId);
     }
 
-    if (selectedAnt && layers.showAntSensors) {
-      this.drawSensoryOverlay(ctx, world, selectedAnt);
+    if (snap.selectedAnt && layers.showAntSensors) {
+      this.drawSensoryOverlayCoords(
+        ctx,
+        snap.selectedAnt,
+        snap.antennaReach,
+        snap.antennaAngle,
+      );
     }
 
     if (brush) {
@@ -149,20 +168,105 @@ export class FormicariumRenderer {
     ctx.restore();
   }
 
-  private updateFieldBuffer(world: AntColonyWorld, layers: RenderLayers): void {
-    const grid = world.grid;
+  render(
+    world: AntColonyWorld,
+    layers: RenderLayers,
+    selectedAntId: number | null,
+    brush: BrushPreview | null,
+  ): void {
+    const g = world.grid;
+    this.updateFieldArrays(
+      g.terrain,
+      g.soil,
+      g.food,
+      g.debris,
+      g.home,
+      g.foodPheromone,
+      g.digPheromone,
+      g.broodPheromone,
+      g.alarm,
+      world.nestX,
+      world.nestY,
+      world.nestRadius,
+      layers,
+    );
+
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+
+    const displayW = this.width * this.scaleX;
+    const displayH = this.height * this.scaleY;
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(this.fieldCanvas, 0, 0, displayW, displayH);
+
+    this.drawNestRimCoords(ctx, world.nestX, world.nestY, world.nestRadius);
+
+    for (let i = 0; i < world.brood.length; i++) {
+      this.drawBrood(ctx, world.brood[i]);
+    }
+
+    this.drawQueen(ctx, world.queen);
+
+    for (let i = 0; i < world.intruders.length; i++) {
+      this.drawIntruder(ctx, world.intruders[i]);
+    }
+
+    let selectedAnt: AntAgent | null = null;
+    for (let i = 0; i < world.ants.length; i++) {
+      const ant = world.ants[i];
+      if (ant.id === selectedAntId) {
+        selectedAnt = ant;
+      }
+      const cargoCode =
+        ant.cargo === 'food' ? 1 : ant.cargo === 'dirt' ? 2 : ant.cargo === 'debris' ? 3 : 0;
+      this.drawPackedAnt(
+        ctx,
+        ant.x,
+        ant.y,
+        ant.angle,
+        ant.caste === 'soldier',
+        cargoCode,
+        STATE_TO_CODE[ant.state],
+        ant.id === selectedAntId,
+      );
+    }
+
+    if (selectedAnt && layers.showAntSensors) {
+      this.drawSensoryOverlayCoords(
+        ctx,
+        selectedAnt,
+        world.config.antennaReach,
+        world.config.antennaAngle,
+      );
+    }
+
+    if (brush) {
+      this.drawBrushPreview(ctx, brush);
+    }
+
+    ctx.restore();
+  }
+
+  private updateFieldArrays(
+    terrain: Uint8Array,
+    soil: Float32Array,
+    food: Float32Array,
+    debris: Float32Array,
+    home: Float32Array,
+    foodP: Float32Array,
+    digP: Float32Array,
+    broodP: Float32Array,
+    alarm: Float32Array,
+    nestX: number,
+    nestY: number,
+    nestRadius: number,
+    layers: RenderLayers,
+  ): void {
     const w = this.width;
     const h = this.height;
     const pixels = this.fieldPixels;
-    const terrain = grid.terrain;
-    const soil = grid.soil;
-    const food = grid.food;
-    const debris = grid.debris;
-    const home = grid.home;
-    const foodP = grid.foodPheromone;
-    const digP = grid.digPheromone;
-    const broodP = grid.broodPheromone;
-    const alarm = grid.alarm;
     const noise = this.soilNoise;
 
     const showHome = layers.showHomePheromone;
@@ -217,9 +321,9 @@ export class FormicariumRenderer {
         }
 
         if (t === nestKind) {
-          const dx = x - world.nestX;
-          const dy = y - world.nestY;
-          const distNorm = Math.min(1, Math.sqrt(dx * dx + dy * dy) / world.nestRadius);
+          const dx = x - nestX;
+          const dy = y - nestY;
+          const distNorm = Math.min(1, Math.sqrt(dx * dx + dy * dy) / nestRadius);
           const warmth = 1 - distNorm * 0.45;
           let nr = 96 * warmth + 32 + grain;
           let ng = 62 * warmth + 22 + grain * 0.8;
@@ -316,11 +420,16 @@ export class FormicariumRenderer {
     this.fieldCtx.putImageData(this.fieldImageData, 0, 0);
   }
 
-  private drawNestRim(ctx: CanvasRenderingContext2D, world: AntColonyWorld): void {
-    const cx = world.nestX * this.scaleX;
-    const cy = world.nestY * this.scaleY;
-    const rx = world.nestRadius * this.scaleX;
-    const ry = world.nestRadius * this.scaleY;
+  private drawNestRimCoords(
+    ctx: CanvasRenderingContext2D,
+    nestX: number,
+    nestY: number,
+    nestRadius: number,
+  ): void {
+    const cx = nestX * this.scaleX;
+    const cy = nestY * this.scaleY;
+    const rx = nestRadius * this.scaleX;
+    const ry = nestRadius * this.scaleY;
 
     ctx.save();
     ctx.beginPath();
@@ -480,33 +589,42 @@ export class FormicariumRenderer {
     }
   }
 
-  private drawAnt(ctx: CanvasRenderingContext2D, ant: AntAgent, isSelected: boolean): void {
-    const px = ant.x * this.scaleX;
-    const py = ant.y * this.scaleY;
+  private drawPackedAnt(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    angle: number,
+    isSoldier: boolean,
+    cargoCode: number,
+    stateCode: number,
+    isSelected: boolean,
+  ): void {
+    const px = x * this.scaleX;
+    const py = y * this.scaleY;
     const unit = Math.min(this.scaleX, this.scaleY);
-    const isSoldier = ant.caste === 'soldier';
     const bodyLen = Math.max(isSoldier ? 3.0 : 2.3, unit * (isSoldier ? 0.86 : 0.65));
 
     ctx.save();
     ctx.translate(px, py);
-    ctx.rotate(ant.angle);
+    ctx.rotate(angle);
 
     let bodyColor = isSoldier ? '#d98c5f' : '#d6c3a5';
     let gasterColor = isSoldier ? '#7c3f23' : '#9b7b58';
 
-    if (ant.state === 'defending') {
+    // State codes match STATE_TO_CODE (7=defending, 9=alarmed, 6=nursing, 3=digging)
+    if (stateCode === 7) {
       bodyColor = '#fb923c';
       gasterColor = '#b91c1c';
-    } else if (ant.state === 'alarmed') {
+    } else if (stateCode === 9) {
       bodyColor = '#f87171';
       gasterColor = '#dc2626';
-    } else if (ant.state === 'nursing') {
+    } else if (stateCode === 6) {
       bodyColor = '#f5e1be';
       gasterColor = '#b79263';
-    } else if (ant.cargo === 'food') {
+    } else if (cargoCode === 1) {
       bodyColor = '#f4d38c';
       gasterColor = '#c98a32';
-    } else if (ant.state === 'digging' || ant.cargo === 'dirt') {
+    } else if (stateCode === 3 || cargoCode === 2) {
       bodyColor = '#d8b792';
       gasterColor = '#7d5a3b';
     }
@@ -520,19 +638,16 @@ export class FormicariumRenderer {
     ctx.ellipse(0, 0.8, bodyLen * 1.15, bodyLen * 0.48, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Gaster
     ctx.fillStyle = gasterColor;
     ctx.beginPath();
     ctx.ellipse(-bodyLen * 0.72, 0, bodyLen * 0.56, bodyLen * 0.36, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Thorax
     ctx.fillStyle = bodyColor;
     ctx.beginPath();
     ctx.ellipse(0, 0, bodyLen * 0.38, bodyLen * 0.25, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Head (soldiers have visibly larger armored heads + mandibles)
     ctx.beginPath();
     ctx.arc(bodyLen * 0.58, 0, bodyLen * (isSoldier ? 0.38 : 0.28), 0, Math.PI * 2);
     ctx.fill();
@@ -557,9 +672,8 @@ export class FormicariumRenderer {
       ctx.stroke();
     }
 
-    if (ant.cargo !== 'none') {
-      ctx.fillStyle =
-        ant.cargo === 'food' ? '#9be15d' : ant.cargo === 'dirt' ? '#d49a62' : '#d6c7b2';
+    if (cargoCode !== 0) {
+      ctx.fillStyle = cargoCode === 1 ? '#9be15d' : cargoCode === 2 ? '#d49a62' : '#d6c7b2';
       ctx.beginPath();
       ctx.arc(bodyLen * 1.05, 0, Math.max(1.5, bodyLen * 0.36), 0, Math.PI * 2);
       ctx.fill();
@@ -568,15 +682,14 @@ export class FormicariumRenderer {
     ctx.restore();
   }
 
-  private drawSensoryOverlay(
+  private drawSensoryOverlayCoords(
     ctx: CanvasRenderingContext2D,
-    world: AntColonyWorld,
     ant: AntAgent,
+    reach: number,
+    spread: number,
   ): void {
     const px = ant.x * this.scaleX;
     const py = ant.y * this.scaleY;
-    const reach = world.config.antennaReach;
-    const spread = world.config.antennaAngle;
     const sensor = ant.lastSensor;
 
     ctx.save();

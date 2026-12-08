@@ -4,16 +4,24 @@ import {
   type BrushPreview,
   type RenderLayers,
 } from './render/canvasRenderer.ts';
-import { BiologicalBrain } from './sim/brain/biologicalBrain.ts';
 import { NeuralBrain, type NeuralGenomeJSON } from './sim/brain/neuralBrain.ts';
 import type { EvoWorkerRequest, EvoWorkerResponse } from './sim/evolution/evoWorker.ts';
-import { SeededRng } from './sim/rng.ts';
-import { Terrain, type PresetId } from './sim/types.ts';
-import { AntColonyWorld } from './sim/world.ts';
+import type {
+  SimToolAction,
+  SimWorkerRequest,
+  SimWorkerResponse,
+} from './sim/simWorker.ts';
+import type { WorldSnapshot } from './sim/snapshot.ts';
+import { DEFAULT_WORLD_CONFIG, type PresetId } from './sim/types.ts';
 import { renderFitnessChart, type FitnessPoint } from './ui/evolutionPanel.ts';
 import { renderAntInspector } from './ui/inspector.ts';
 
-type ToolId = 'inspect' | 'food' | 'dirt' | 'wall' | 'intruder' | 'alarm' | 'erase';
+type ToolId = 'inspect' | SimToolAction;
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt(): Promise<void>;
+  readonly userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
 
 function requireEl<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -25,6 +33,7 @@ function requireEl<T extends HTMLElement>(id: string): T {
 
 const canvas = requireEl<HTMLCanvasElement>('colony-canvas');
 const activeBrainLabel = requireEl<HTMLElement>('active-brain-label');
+const perfBadge = requireEl<HTMLElement>('perf-badge');
 const metricAnts = requireEl<HTMLElement>('metric-ants');
 const metricBrood = requireEl<HTMLElement>('metric-brood');
 const metricDelivered = requireEl<HTMLElement>('metric-delivered');
@@ -38,6 +47,7 @@ const statDefending = requireEl<HTMLElement>('stat-defending');
 const statLifecycle = requireEl<HTMLElement>('stat-lifecycle');
 
 const inspectorBody = requireEl<HTMLElement>('ant-inspector-body');
+const btnInstallPwa = requireEl<HTMLButtonElement>('btn-install-pwa');
 const btnPlayPause = requireEl<HTMLButtonElement>('btn-play-pause');
 const btnReset = requireEl<HTMLButtonElement>('btn-reset');
 const btnRandomAnt = requireEl<HTMLButtonElement>('btn-random-ant');
@@ -83,22 +93,29 @@ const btnImportGenome = requireEl<HTMLButtonElement>('btn-import-genome');
 const inputImportGenome = requireEl<HTMLInputElement>('input-import-genome');
 const evoIoFeedback = requireEl<HTMLElement>('evo-io-feedback');
 
-const bioBrain = new BiologicalBrain();
-let currentNeuralBrain: NeuralBrain = NeuralBrain.createRandom(new SeededRng(42019));
+const renderer = new FormicariumRenderer(
+  canvas,
+  DEFAULT_WORLD_CONFIG.width,
+  DEFAULT_WORLD_CONFIG.height,
+);
+
+let isRunning = true;
+let activeTool: ToolId = 'inspect';
+let isPointerDown = false;
+let hoverBrush: BrushPreview | null = null;
+let latestSnapshot: WorldSnapshot | null = null;
+let frameInFlight = false;
+let uiFrameCounter = 0;
+
+// Performance telemetry (FPS + worker ms/tick)
+let fpsFrames = 0;
+let fpsWindowStart = performance.now();
+let currentFps = 60;
+let offlineReady = false;
+
 let latestChampionGenome: NeuralGenomeJSON | null = null;
 const fitnessHistory: FitnessPoint[] = [];
 let evoRunning = false;
-
-const world = new AntColonyWorld({}, bioBrain, 'subterranean_colony');
-const renderer = new FormicariumRenderer(canvas, world.config.width, world.config.height);
-
-let isRunning = true;
-let stepsPerFrame = 1;
-let activeTool: ToolId = 'inspect';
-let selectedAntId: number | null = world.ants[0]?.id ?? null;
-let isPointerDown = false;
-let hoverBrush: BrushPreview | null = null;
-let uiFrameCounter = 0;
 
 const layers: RenderLayers = {
   showHomePheromone: true,
@@ -109,7 +126,24 @@ const layers: RenderLayers = {
   showAntSensors: true,
 };
 
-// Dedicated offline Web Worker for background colony neuroevolution
+// Thread 2: Dedicated Simulation Web Worker (keeps UI thread at 60 FPS up to 25x!)
+const simWorker = new Worker(new URL('./sim/simWorker.ts', import.meta.url), {
+  type: 'module',
+});
+
+function postSim(req: SimWorkerRequest): void {
+  simWorker.postMessage(req);
+}
+
+simWorker.onmessage = (event: MessageEvent<SimWorkerResponse>) => {
+  const msg = event.data;
+  if (msg.type === 'frame') {
+    latestSnapshot = msg.snapshot;
+    frameInFlight = false;
+  }
+};
+
+// Thread 3: Dedicated Neuroevolution Web Worker
 const evoWorker = new Worker(new URL('./sim/evolution/evoWorker.ts', import.meta.url), {
   type: 'module',
 });
@@ -155,17 +189,18 @@ evoWorker.onmessage = (event: MessageEvent<EvoWorkerResponse>) => {
   }
 };
 
-function activateBrain(mode: 'bio' | 'neural'): void {
+function activateBrain(mode: 'bio' | 'neural', genome?: NeuralGenomeJSON): void {
   if (mode === 'bio') {
-    world.setBrain(bioBrain);
+    postSim({ type: 'setBrain', mode: 'bio' });
     btnBrainBio.classList.add('active');
     btnBrainNeural.classList.remove('active');
     activeBrainLabel.textContent = 'Biológico v0.3';
   } else {
-    world.setBrain(currentNeuralBrain);
+    postSim({ type: 'setBrain', mode: 'neural', genome });
     btnBrainNeural.classList.add('active');
     btnBrainBio.classList.remove('active');
-    activeBrainLabel.textContent = currentNeuralBrain.name;
+    const gen = genome?.generation ?? latestChampionGenome?.generation ?? 0;
+    activeBrainLabel.textContent = `Neural (Gen #${gen})`;
   }
 }
 
@@ -190,36 +225,17 @@ function brushSpecForTool(tool: ToolId): { radius: number; color: string } | nul
 
 function applyToolAt(worldX: number, worldY: number, isClick: boolean): void {
   if (activeTool === 'inspect') {
-    const picked = world.pickAntNear(worldX, worldY, 7);
-    if (picked) {
-      selectedAntId = picked.id;
-      renderAntInspector(inspectorBody, picked);
-    }
-    return;
-  }
-
-  if (activeTool === 'intruder') {
     if (isClick) {
-      world.spawnIntruder(worldX, worldY);
+      postSim({ type: 'pickAnt', x: worldX, y: worldY });
     }
     return;
   }
-
-  if (activeTool === 'food') {
-    world.grid.paintCircleFood(worldX, worldY, 6.5, 8);
-  } else if (activeTool === 'dirt') {
-    world.grid.paintCircleTerrain(worldX, worldY, 6.0, Terrain.Dirt, 2);
-  } else if (activeTool === 'wall') {
-    world.grid.paintCircleTerrain(worldX, worldY, 4.5, Terrain.Wall);
-  } else if (activeTool === 'alarm') {
-    world.grid.paintCircleAlarm(worldX, worldY, 7.5);
-  } else if (activeTool === 'erase') {
-    world.grid.eraseCircle(worldX, worldY, 7.0);
-  }
+  if (activeTool === 'intruder' && !isClick) return;
+  postSim({ type: 'applyTool', tool: activeTool, x: worldX, y: worldY });
 }
 
-function syncTelemetryUI(): void {
-  const t = world.getTelemetry();
+function syncTelemetryUI(snap: WorldSnapshot): void {
+  const t = snap.telemetry;
   metricAnts.textContent = `${t.workerCount}/${t.soldierCount}`;
   metricBrood.textContent = `${t.eggCount}·${t.larvaCount}·${t.pupaCount}`;
   metricDelivered.textContent = String(t.totalDelivered);
@@ -232,12 +248,11 @@ function syncTelemetryUI(): void {
   statDefending.textContent = String(t.defendingCount + t.alarmedCount);
   statLifecycle.textContent = `${t.hatchedCount} / ${t.intrudersDefeated}`;
 
-  let selectedAnt = selectedAntId !== null ? world.getAntById(selectedAntId) : null;
-  if (!selectedAnt && world.ants.length > 0) {
-    selectedAnt = world.ants[0];
-    selectedAntId = selectedAnt.id;
-  }
-  renderAntInspector(inspectorBody, selectedAnt);
+  const msLabel = snap.tickMs > 0 ? `${snap.tickMs.toFixed(1)}ms` : '0.1ms';
+  const offlineTag = offlineReady ? ' · Offline' : '';
+  perfBadge.textContent = `Worker · ${currentFps} FPS · ${msLabel}${offlineTag}`;
+
+  renderAntInspector(inspectorBody, snap.selectedAnt);
 }
 
 // Right-rail tabs
@@ -257,7 +272,9 @@ railTabEvo.addEventListener('click', () => {
 
 // Brain switcher & Neuroevolution controls
 btnBrainBio.addEventListener('click', () => activateBrain('bio'));
-btnBrainNeural.addEventListener('click', () => activateBrain('neural'));
+btnBrainNeural.addEventListener('click', () =>
+  activateBrain('neural', latestChampionGenome ?? undefined),
+);
 
 btnEvoToggle.addEventListener('click', () => {
   postEvo(evoRunning ? { type: 'pause' } : { type: 'start' });
@@ -274,21 +291,22 @@ btnEvoReset.addEventListener('click', () => {
 
 btnApplyChampion.addEventListener('click', () => {
   if (!latestChampionGenome) return;
-  currentNeuralBrain = NeuralBrain.fromJSON(latestChampionGenome);
-  activateBrain('neural');
-  evoIoFeedback.textContent = `Campeão Gen #${currentNeuralBrain.generation} aplicado ao vivo na colônia!`;
+  activateBrain('neural', latestChampionGenome);
+  evoIoFeedback.textContent = `Campeão Gen #${latestChampionGenome.generation} aplicado ao vivo na colônia!`;
 });
 
 btnExportGenome.addEventListener('click', () => {
-  const genome = latestChampionGenome ?? currentNeuralBrain.toJSON();
-  const blob = new Blob([JSON.stringify(genome, null, 2)], { type: 'application/json' });
+  if (!latestChampionGenome) return;
+  const blob = new Blob([JSON.stringify(latestChampionGenome, null, 2)], {
+    type: 'application/json',
+  });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `formicarium-genome-gen${genome.generation}.json`;
+  a.download = `formicarium-genome-gen${latestChampionGenome.generation}.json`;
   a.click();
   URL.revokeObjectURL(url);
-  evoIoFeedback.textContent = `Genoma Gen #${genome.generation} exportado em JSON.`;
+  evoIoFeedback.textContent = `Genoma Gen #${latestChampionGenome.generation} exportado em JSON.`;
 });
 
 btnImportGenome.addEventListener('click', () => {
@@ -301,12 +319,13 @@ inputImportGenome.addEventListener('change', async () => {
   try {
     const raw = await file.text();
     const parsed = JSON.parse(raw) as NeuralGenomeJSON;
-    currentNeuralBrain = NeuralBrain.fromJSON(parsed);
-    latestChampionGenome = currentNeuralBrain.toJSON();
+    // Validate strictly before sending to worker
+    const validated = NeuralBrain.fromJSON(parsed).toJSON();
+    latestChampionGenome = validated;
     btnApplyChampion.disabled = false;
     btnExportGenome.disabled = false;
-    activateBrain('neural');
-    evoIoFeedback.textContent = `Genoma importado (Gen #${currentNeuralBrain.generation}, fitness ${currentNeuralBrain.fitness}) e ativado!`;
+    activateBrain('neural', validated);
+    evoIoFeedback.textContent = `Genoma importado (Gen #${validated.generation}, fitness ${validated.fitness}) e ativado!`;
   } catch (err) {
     evoIoFeedback.textContent = `Erro ao importar JSON: ${(err as Error).message}`;
   } finally {
@@ -318,36 +337,34 @@ inputImportGenome.addEventListener('change', async () => {
 btnPlayPause.addEventListener('click', () => {
   isRunning = !isRunning;
   btnPlayPause.textContent = isRunning ? 'Pausar' : 'Continuar';
+  postSim({ type: 'setRunning', running: isRunning });
 });
 
 btnReset.addEventListener('click', () => {
-  const preset = presetSelect.value as PresetId;
-  world.updateConfig({ initialAnts: Number(paramPop.value) });
-  world.loadPreset(preset, Math.floor(Math.random() * 100000));
-  selectedAntId = world.ants[0]?.id ?? null;
-  world.tick();
-  syncTelemetryUI();
+  postSim({
+    type: 'loadPreset',
+    preset: presetSelect.value as PresetId,
+    seed: Math.floor(Math.random() * 100000),
+    initialAnts: Number(paramPop.value),
+  });
 });
 
 btnRandomAnt.addEventListener('click', () => {
-  if (world.ants.length === 0) return;
-  const idx = Math.floor(Math.random() * world.ants.length);
-  selectedAntId = world.ants[idx].id;
-  syncTelemetryUI();
+  postSim({ type: 'selectRandomAnt' });
 });
 
 presetSelect.addEventListener('change', () => {
-  const preset = presetSelect.value as PresetId;
-  world.updateConfig({ initialAnts: Number(paramPop.value) });
-  world.loadPreset(preset);
-  selectedAntId = world.ants[0]?.id ?? null;
-  world.tick();
-  syncTelemetryUI();
+  postSim({
+    type: 'loadPreset',
+    preset: presetSelect.value as PresetId,
+    initialAnts: Number(paramPop.value),
+  });
 });
 
 document.querySelectorAll<HTMLButtonElement>('.btn-chip[data-speed]').forEach((btn) => {
   btn.addEventListener('click', () => {
-    stepsPerFrame = Number(btn.dataset.speed ?? 1);
+    const speed = Number(btn.dataset.speed ?? 1);
+    postSim({ type: 'setSpeed', stepsPerFrame: speed });
     document
       .querySelectorAll('.btn-chip[data-speed]')
       .forEach((other) => other.classList.remove('active'));
@@ -388,17 +405,17 @@ layerSensors.addEventListener('change', () => {
 paramEvap.addEventListener('input', () => {
   const v = Number(paramEvap.value);
   valEvap.textContent = v.toFixed(4);
-  world.updateConfig({ evaporationRate: v });
+  postSim({ type: 'updateConfig', patch: { evaporationRate: v } });
 });
 paramDiff.addEventListener('input', () => {
   const v = Number(paramDiff.value);
   valDiff.textContent = v.toFixed(2);
-  world.updateConfig({ diffusionRate: v });
+  postSim({ type: 'updateConfig', patch: { diffusionRate: v } });
 });
 paramNoise.addEventListener('input', () => {
   const v = Number(paramNoise.value);
   valNoise.textContent = v.toFixed(2);
-  world.updateConfig({ exploreNoise: v });
+  postSim({ type: 'updateConfig', patch: { exploreNoise: v } });
 });
 paramPop.addEventListener('input', () => {
   valPop.textContent = paramPop.value;
@@ -431,28 +448,62 @@ canvas.addEventListener('pointerleave', () => {
   hoverBrush = null;
 });
 
+// PWA Offline Service Worker registration + Install Prompt
+let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e as BeforeInstallPromptEvent;
+  btnInstallPwa.classList.remove('hidden');
+});
+
+btnInstallPwa.addEventListener('click', async () => {
+  if (!deferredInstallPrompt) return;
+  await deferredInstallPrompt.prompt();
+  await deferredInstallPrompt.userChoice;
+  deferredInstallPrompt = null;
+  btnInstallPwa.classList.add('hidden');
+});
+
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  navigator.serviceWorker
+    .register('./sw.js', { scope: './' })
+    .then(() => {
+      offlineReady = true;
+    })
+    .catch(() => {
+      // Non-fatal in dev or restricted contexts
+    });
+}
+
 const resizeObserver = new ResizeObserver(() => {
   renderer.resize();
 });
 resizeObserver.observe(canvas);
 
 renderFitnessChart(evoChartEl, fitnessHistory);
-world.tick();
-syncTelemetryUI();
 
-function frame(): void {
-  if (isRunning) {
-    for (let i = 0; i < stepsPerFrame; i++) {
-      world.tick();
+function frame(now: number): void {
+  // Backpressure-controlled Worker stepping: request next frame only when worker finished previous
+  if (!frameInFlight) {
+    frameInFlight = true;
+    postSim({ type: 'requestFrame' });
+  }
+
+  if (latestSnapshot) {
+    renderer.renderSnapshot(latestSnapshot, layers, hoverBrush);
+
+    uiFrameCounter++;
+    if (uiFrameCounter >= 4) {
+      uiFrameCounter = 0;
+      syncTelemetryUI(latestSnapshot);
     }
   }
 
-  renderer.render(world, layers, selectedAntId, hoverBrush);
-
-  uiFrameCounter++;
-  if (uiFrameCounter >= 4) {
-    uiFrameCounter = 0;
-    syncTelemetryUI();
+  fpsFrames++;
+  if (now - fpsWindowStart >= 500) {
+    currentFps = Math.round((fpsFrames * 1000) / Math.max(1, now - fpsWindowStart));
+    fpsFrames = 0;
+    fpsWindowStart = now;
   }
 
   requestAnimationFrame(frame);

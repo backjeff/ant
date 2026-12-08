@@ -31,9 +31,10 @@ Plano evolutivo do **Formicarium**, ordenado para que cada fase construa a base 
   * **Neuroevolução por colônia** (Algoritmo Genético com elitismo, torneio, crossover e mutação gaussiana) rodando em *Web Worker* acelerado, avaliando *fitness* coletivo.
   * Gráfico ao vivo de evolução por geração, exportação/importação de genomas em JSON e alternância instantânea entre `BiologicalBrain` e `NeuralBrain`.
 
-## Fase 5 — Escala, Performance e Experiência Offline/Mobile *(Próxima — v0.5)*
+## Fase 5 — Escala, Performance e Experiência Offline/Mobile *(Concluída — v0.5)*
 * **Objetivo:** escalar a simulação e torná-la instalável e fluida em qualquer dispositivo.
 * **Entregas:**
-  * **Web Worker dedicado** separando simulação/evolução da thread de renderização.
-  * **PWA offline** (Manifest + Service Worker) e publicação opcional no GitHub Pages para instalar direto no smartphone.
-  * *(Opcional para 10.000+ formigas)* Aceleração de feromônios em **WebGPU** ou núcleo em **Rust/WASM** preservando a interface em TypeScript.
+  * **Arquitetura Dual Web Worker** (`simWorker.ts` para a simulação principal a até `25×` com buffers *Transferable* + `evoWorker.ts` para neuroevolução em paralelo, preservando 60 FPS na UI).
+  * **PWA offline-first** (`manifest.webmanifest`, `sw.js`, ícone SVG e botão de instalação na tela inicial) + layout mobile touch-first.
+  * **Deploy automatizado no GitHub Pages** via GitHub Actions (`.github/workflows/deploy-pages.yml`).
+  * *(Futuro opcional para 10.000+ formigas)* Aceleração de feromônios em **WebGPU** ou núcleo em **Rust/WASM** preservando a interface em TypeScript.

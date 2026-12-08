@@ -1,29 +1,44 @@
 # Formicarium
 
-Simulação biológica offline de um formigueiro digital em **TypeScript + Vite + Canvas 2D**, sem dependências de runtime.
+Simulação biológica e evolutiva offline (**PWA**) de um formigueiro digital em **TypeScript + Vite + Canvas 2D**, sem dependências de runtime.
 
-Cada formiga age de forma autônoma recebendo **apenas estímulos locais** (3 pontos de antena, piso sob o corpo, contato antenal imediato e propriocepção interna) — sem coordenadas globais, GPS ou acesso ao estado do mundo.
+Cada formiga age de forma autônoma recebendo **apenas estímulos locais** (3 pontos de antena em 5 canais químicos, tato de terreno/rocha/terra/comida/cria/intruso, contato antenal imediato e propriocepção interna) — sem coordenadas globais, GPS ou planta baixa central.
+
+## Recursos (v0.5 — Roadmap completo)
+
+* **Isolamento sensorial estrito:** contrato `SensorInput -> AntBrain -> AntAction` validado por testes automatizados.
+* **Estigmergia em 5 canais químicos (`double-buffer`):** `HOME`, `FOOD`, `DIG`, `BROOD` e `ALARM`.
+* **Terreno escavável e arquitetura emergente:** terra estratificada com compactação, rocha impenetrável, túneis orgânicos, transporte de terra e pilhas de detritos.
+* **Ciclo de vida, castas e defesa:** Rainha, ovos → larvas → pupas → adultas, operárias polimórficas (forrageadoras, escavadoras, nutrizes, faxineiras) e soldados que sobem o gradiente de `ALARM` para abater besouros intrusos.
+* **Cérebro Neural & Neuroevolução offline:** MLP local `24 → 14 → 8` (470 pesos em `Float32Array`), algoritmo genético por colônia em *Web Worker*, gráfico de *fitness* ao vivo e exportação/importação de genomas em JSON.
+* **Performance & PWA Mobile:** arquitetura com **2 Web Workers dedicados** (`simWorker.ts` até `25×` com *Transferable buffers* + `evoWorker.ts`), **Service Worker** offline-first, `manifest.webmanifest` instalável na tela inicial e workflow de deploy no **GitHub Pages**.
 
 ## Arquitetura
 
 ```text
 src/
 ├── sim/
-│   ├── types.ts                  # Contratos rígidos: SensorInput, AntAction, AntBrain
-│   ├── rng.ts                    # PRNG determinístico (Mulberry32)
-│   ├── grid.ts                   # Terreno, comida e 3 canais de feromônio (HOME, FOOD, ALARM) em double-buffer
-│   ├── spatialHash.ts            # Grade espacial O(1) para contato físico / trofalaxia
+│   ├── types.ts                      # Contratos rígidos: SensorInput, AntAction, AntBrain
+│   ├── rng.ts                        # PRNG determinístico (Mulberry32)
+│   ├── grid.ts                       # Terreno, terra escavável, detritos e 5 canais de feromônio
+│   ├── spatialHash.ts                # Grade espacial O(1) para contato físico / trofalaxia
+│   ├── snapshot.ts                   # Empacotamento Transferable de snapshots para Web Worker
+│   ├── simWorker.ts                  # Web Worker dedicado da simulação principal (até 25×)
+│   ├── world.ts                      # Motor headless (Rainha, cria, castas, intrusos, cenários)
 │   ├── brain/
-│   │   └── biologicalBrain.ts    # Cérebro biológico (antenas Braitenberg + FSM + limiares individuais)
-│   ├── world.ts                  # Motor headless de simulação e cenários prontos
-│   └── world.test.ts             # Testes automatizados (Vitest)
+│   │   ├── biologicalBrain.ts        # Cérebro biológico (Braitenberg + FSM + castas + escavação)
+│   │   └── neuralBrain.ts            # Cérebro Neural MLP 24→14→8 + JSON + crossover/mutação
+│   └── evolution/
+│       ├── neuroevolution.ts         # Algoritmo genético por colônia (fitness coletivo)
+│       └── evoWorker.ts              # Web Worker dedicado de neuroevolução em segundo plano
 ├── render/
-│   └── canvasRenderer.ts         # Renderizador HiDPI Canvas 2D + overlay sensorial individual
+│   └── canvasRenderer.ts             # Renderizador HiDPI Canvas 2D (snapshots + overlay sensorial)
 ├── ui/
-│   └── inspector.ts              # Inspetor em tempo real dos sensores da formiga selecionada
+│   ├── inspector.ts                  # Inspetor sensorial individual em tempo real
+│   └── evolutionPanel.ts             # Gráfico SVG de evolução do fitness
 ├── styles/
-│   └── main.css                  # Estilização Vanilla CSS
-└── main.ts                       # Loop principal e interação com ferramentas no canvas
+│   └── main.css                      # Estilização Vanilla CSS responsiva / touch-first
+└── main.ts                           # Orquestração dos 2 Workers, PWA e interface
 ```
 
 ## Como rodar localmente
@@ -36,12 +51,12 @@ npm run dev
 ## Testes e build
 
 ```bash
-npm test       # Executa testes de isolamento sensorial, determinismo e forrageamento emergente
-npm run build  # Verifica tipos (tsc) e gera o bundle de produção em dist/
+npm test       # Executa toda a suíte Vitest (isolamento, determinismo, escavação, cria, defesa, neuroevolução e snapshots)
+npm run build  # Verifica tipos (tsc) e gera o bundle PWA + Workers em dist/
 ```
 
-## Roadmap
+## Publicar no GitHub Pages
 
-Veja o plano completo das fases (escavação de túneis, castas, neuroevolução offline e escala) em [ROADMAP.md](./ROADMAP.md).
+O workflow `.github/workflows/deploy-pages.yml` já testa, compila e publica automaticamente a cada push na `main`. Basta ativar em **Settings → Pages → Source: GitHub Actions** no repositório para abrir e instalar o PWA diretamente no smartphone.
 
-O motor de simulação é headless e desacoplado da interface. Para experimentar redes neurais ou neuroevolução (NEAT / algoritmos genéticos), implemente a interface `AntBrain` (`decide(input: SensorInput): AntAction`) e injete via `world.setBrain(...)`.
+Veja o histórico de entregas em [ROADMAP.md](./ROADMAP.md).

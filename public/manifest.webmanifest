@@ -1,0 +1,20 @@
+{
+  "name": "Formicarium — Colônia Biológica Autônoma",
+  "short_name": "Formicarium",
+  "description": "Simulação biológica offline de formigueiro com percepção estritamente local, túneis escaváveis, castas e neuroevolução.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#13110f",
+  "theme_color": "#13110f",
+  "lang": "pt-BR",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

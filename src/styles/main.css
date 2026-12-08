@@ -943,6 +943,16 @@ body {
   cursor: not-allowed;
 }
 
+.btn-install {
+  border-color: rgba(52, 211, 153, 0.55);
+  color: var(--accent-dig);
+  background: rgba(52, 211, 153, 0.1);
+}
+
+.btn-install.hidden {
+  display: none;
+}
+
 /* Responsive Breakpoints */
 @media (max-width: 1024px) {
   .topbar {
@@ -959,16 +969,89 @@ body {
 
   .workspace {
     grid-template-columns: 1fr;
-    grid-template-rows: minmax(420px, 62vh) auto;
+    grid-template-rows: auto auto;
   }
 
   .app-shell {
     height: auto;
     min-height: 100vh;
+    padding-bottom: env(safe-area-inset-bottom, 12px);
+  }
+
+  .canvas-frame {
+    aspect-ratio: 200 / 132;
+    flex: none;
   }
 
   .inspector-rail {
     border-left: none;
     border-top: 1px solid var(--border-subtle);
+    overflow-y: visible;
+  }
+}
+
+@media (max-width: 640px) {
+  .topbar {
+    gap: 8px;
+    padding: 8px 12px;
+  }
+
+  .playback-bar {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .stage-column {
+    padding: 8px 10px 10px;
+    gap: 8px;
+  }
+
+  .toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .tool-group {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+
+  .tool-group::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tool-btn {
+    flex-shrink: 0;
+    min-height: 36px;
+    padding: 6px 12px;
+  }
+
+  .select-input {
+    width: 100%;
+    min-height: 36px;
+  }
+
+  .canvas-legend {
+    position: static;
+    border-radius: 0;
+    border: none;
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    padding: 6px 10px;
+    gap: 8px 12px;
+  }
+
+  .telemetry-strip {
+    padding: 6px 10px;
+    gap: 6px;
+    overflow-x: auto;
+  }
+
+  .metric-value {
+    font-size: 13px;
   }
 }
