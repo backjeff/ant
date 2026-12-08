@@ -1,0 +1,265 @@
+import './styles/main.css';
+import {
+  FormicariumRenderer,
+  type BrushPreview,
+  type RenderLayers,
+} from './render/canvasRenderer.ts';
+import { Terrain, type PresetId } from './sim/types.ts';
+import { AntColonyWorld } from './sim/world.ts';
+import { renderAntInspector } from './ui/inspector.ts';
+
+type ToolId = 'inspect' | 'food' | 'wall' | 'alarm' | 'erase';
+
+function requireEl<T extends HTMLElement>(id: string): T {
+  const el = document.getElementById(id);
+  if (!el) {
+    throw new Error(`Missing required DOM element #${id}`);
+  }
+  return el as T;
+}
+
+const canvas = requireEl<HTMLCanvasElement>('colony-canvas');
+const metricAnts = requireEl<HTMLElement>('metric-ants');
+const metricDelivered = requireEl<HTMLElement>('metric-delivered');
+const metricColonyFood = requireEl<HTMLElement>('metric-colony-food');
+const metricRemaining = requireEl<HTMLElement>('metric-remaining');
+const metricTicks = requireEl<HTMLElement>('metric-ticks');
+
+const statExploring = requireEl<HTMLElement>('stat-exploring');
+const statFollowing = requireEl<HTMLElement>('stat-following');
+const statReturning = requireEl<HTMLElement>('stat-returning');
+const statTrophallaxis = requireEl<HTMLElement>('stat-trophallaxis');
+
+const inspectorBody = requireEl<HTMLElement>('ant-inspector-body');
+const btnPlayPause = requireEl<HTMLButtonElement>('btn-play-pause');
+const btnReset = requireEl<HTMLButtonElement>('btn-reset');
+const btnRandomAnt = requireEl<HTMLButtonElement>('btn-random-ant');
+const presetSelect = requireEl<HTMLSelectElement>('preset-select');
+
+const layerHome = requireEl<HTMLInputElement>('layer-home');
+const layerFood = requireEl<HTMLInputElement>('layer-food');
+const layerAlarm = requireEl<HTMLInputElement>('layer-alarm');
+const layerSensors = requireEl<HTMLInputElement>('layer-sensors');
+
+const paramEvap = requireEl<HTMLInputElement>('param-evap');
+const paramDiff = requireEl<HTMLInputElement>('param-diff');
+const paramNoise = requireEl<HTMLInputElement>('param-noise');
+const paramPop = requireEl<HTMLInputElement>('param-pop');
+
+const valEvap = requireEl<HTMLOutputElement>('val-evap');
+const valDiff = requireEl<HTMLOutputElement>('val-diff');
+const valNoise = requireEl<HTMLOutputElement>('val-noise');
+const valPop = requireEl<HTMLOutputElement>('val-pop');
+
+const world = new AntColonyWorld();
+const renderer = new FormicariumRenderer(canvas, world.config.width, world.config.height);
+
+let isRunning = true;
+let stepsPerFrame = 1;
+let activeTool: ToolId = 'inspect';
+let selectedAntId: number | null = world.ants[0]?.id ?? null;
+let isPointerDown = false;
+let hoverBrush: BrushPreview | null = null;
+let uiFrameCounter = 0;
+
+const layers: RenderLayers = {
+  showHomePheromone: true,
+  showFoodPheromone: true,
+  showAlarmPheromone: true,
+  showAntSensors: true,
+};
+
+function brushSpecForTool(tool: ToolId): { radius: number; color: string } | null {
+  switch (tool) {
+    case 'food':
+      return { radius: 6.5, color: 'rgba(140, 201, 82, 0.85)' };
+    case 'wall':
+      return { radius: 4.5, color: 'rgba(176, 164, 150, 0.85)' };
+    case 'alarm':
+      return { radius: 7.5, color: 'rgba(226, 83, 71, 0.88)' };
+    case 'erase':
+      return { radius: 7.0, color: 'rgba(242, 236, 225, 0.7)' };
+    case 'inspect':
+      return null;
+  }
+}
+
+function applyToolAt(worldX: number, worldY: number): void {
+  if (activeTool === 'inspect') {
+    const picked = world.pickAntNear(worldX, worldY, 7);
+    if (picked) {
+      selectedAntId = picked.id;
+      renderAntInspector(inspectorBody, picked);
+    }
+    return;
+  }
+
+  if (activeTool === 'food') {
+    world.grid.paintCircleFood(worldX, worldY, 6.5, 8);
+  } else if (activeTool === 'wall') {
+    world.grid.paintCircleTerrain(worldX, worldY, 4.5, Terrain.Wall);
+  } else if (activeTool === 'alarm') {
+    world.grid.paintCircleAlarm(worldX, worldY, 7.5);
+  } else if (activeTool === 'erase') {
+    world.grid.eraseCircle(worldX, worldY, 7.0);
+  }
+}
+
+function syncTelemetryUI(): void {
+  const t = world.getTelemetry();
+  metricAnts.textContent = String(t.antCount);
+  metricDelivered.textContent = String(t.totalDelivered);
+  metricColonyFood.textContent = String(t.colonyFood);
+  metricRemaining.textContent = String(t.foodRemaining);
+  metricTicks.textContent = t.tick.toLocaleString('pt-BR');
+
+  statExploring.textContent = String(t.exploringCount);
+  statFollowing.textContent = String(t.followingCount);
+  statReturning.textContent = String(t.returningCount);
+  statTrophallaxis.textContent = String(t.trophallaxisEvents);
+
+  const selectedAnt = selectedAntId !== null ? world.getAntById(selectedAntId) : null;
+  renderAntInspector(inspectorBody, selectedAnt);
+}
+
+// Playback controls
+btnPlayPause.addEventListener('click', () => {
+  isRunning = !isRunning;
+  btnPlayPause.textContent = isRunning ? 'Pausar' : 'Continuar';
+});
+
+btnReset.addEventListener('click', () => {
+  const preset = presetSelect.value as PresetId;
+  world.updateConfig({ initialAnts: Number(paramPop.value) });
+  world.loadPreset(preset, Math.floor(Math.random() * 100000));
+  selectedAntId = world.ants[0]?.id ?? null;
+  syncTelemetryUI();
+});
+
+btnRandomAnt.addEventListener('click', () => {
+  if (world.ants.length === 0) return;
+  const idx = Math.floor(Math.random() * world.ants.length);
+  selectedAntId = world.ants[idx].id;
+  syncTelemetryUI();
+});
+
+presetSelect.addEventListener('change', () => {
+  const preset = presetSelect.value as PresetId;
+  world.updateConfig({ initialAnts: Number(paramPop.value) });
+  world.loadPreset(preset);
+  selectedAntId = world.ants[0]?.id ?? null;
+  syncTelemetryUI();
+});
+
+// Speed chips
+document.querySelectorAll<HTMLButtonElement>('.btn-chip[data-speed]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    stepsPerFrame = Number(btn.dataset.speed ?? 1);
+    document
+      .querySelectorAll('.btn-chip[data-speed]')
+      .forEach((other) => other.classList.remove('active'));
+    btn.classList.add('active');
+  });
+});
+
+// Tool buttons
+document.querySelectorAll<HTMLButtonElement>('.tool-btn[data-tool]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    activeTool = (btn.dataset.tool as ToolId) ?? 'inspect';
+    document
+      .querySelectorAll('.tool-btn[data-tool]')
+      .forEach((other) => other.classList.remove('active'));
+    btn.classList.add('active');
+    canvas.style.cursor = activeTool === 'inspect' ? 'pointer' : 'crosshair';
+  });
+});
+
+// Layer toggles
+layerHome.addEventListener('change', () => {
+  layers.showHomePheromone = layerHome.checked;
+});
+layerFood.addEventListener('change', () => {
+  layers.showFoodPheromone = layerFood.checked;
+});
+layerAlarm.addEventListener('change', () => {
+  layers.showAlarmPheromone = layerAlarm.checked;
+});
+layerSensors.addEventListener('change', () => {
+  layers.showAntSensors = layerSensors.checked;
+});
+
+// Biological parameter sliders
+paramEvap.addEventListener('input', () => {
+  const v = Number(paramEvap.value);
+  valEvap.textContent = v.toFixed(4);
+  world.updateConfig({ evaporationRate: v });
+});
+paramDiff.addEventListener('input', () => {
+  const v = Number(paramDiff.value);
+  valDiff.textContent = v.toFixed(2);
+  world.updateConfig({ diffusionRate: v });
+});
+paramNoise.addEventListener('input', () => {
+  const v = Number(paramNoise.value);
+  valNoise.textContent = v.toFixed(2);
+  world.updateConfig({ exploreNoise: v });
+});
+paramPop.addEventListener('input', () => {
+  valPop.textContent = paramPop.value;
+});
+
+// Pointer interaction on canvas
+canvas.addEventListener('pointerdown', (e) => {
+  isPointerDown = true;
+  canvas.setPointerCapture(e.pointerId);
+  const pos = renderer.clientToWorld(e.clientX, e.clientY);
+  applyToolAt(pos.x, pos.y);
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  const pos = renderer.clientToWorld(e.clientX, e.clientY);
+  const spec = brushSpecForTool(activeTool);
+  hoverBrush = spec ? { worldX: pos.x, worldY: pos.y, radius: spec.radius, color: spec.color } : null;
+  if (isPointerDown && activeTool !== 'inspect') {
+    applyToolAt(pos.x, pos.y);
+  }
+});
+
+canvas.addEventListener('pointerup', () => {
+  isPointerDown = false;
+});
+
+canvas.addEventListener('pointerleave', () => {
+  isPointerDown = false;
+  hoverBrush = null;
+});
+
+// Keep canvas sharp across resizes
+const resizeObserver = new ResizeObserver(() => {
+  renderer.resize();
+});
+resizeObserver.observe(canvas);
+
+// Initial tick so selected ant already has live SensorInput on frame 0
+world.tick();
+syncTelemetryUI();
+
+function frame(): void {
+  if (isRunning) {
+    for (let i = 0; i < stepsPerFrame; i++) {
+      world.tick();
+    }
+  }
+
+  renderer.render(world, layers, selectedAntId, hoverBrush);
+
+  uiFrameCounter++;
+  if (uiFrameCounter >= 4) {
+    uiFrameCounter = 0;
+    syncTelemetryUI();
+  }
+
+  requestAnimationFrame(frame);
+}
+
+requestAnimationFrame(frame);

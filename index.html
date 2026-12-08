@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Formicarium — Simulação biológica offline de formigueiro com agentes autônomos, estigmergia por feromônios e percepção estritamente local."
+    />
+    <title>Formicarium — Simulação Biológica de Colônia Autônoma</title>
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true"></div>
+          <div>
+            <h1 class="brand-title">Formicarium</h1>
+            <p class="brand-sub">Colônia autônoma offline · percepção 100% local</p>
+          </div>
+        </div>
+
+        <div class="telemetry-strip" aria-label="Telemetria da colônia">
+          <div class="metric">
+            <span class="metric-label">Formigas</span>
+            <strong id="metric-ants" class="metric-value">0</strong>
+          </div>
+          <div class="metric">
+            <span class="metric-label">Entregues</span>
+            <strong id="metric-delivered" class="metric-value accent-amber">0</strong>
+          </div>
+          <div class="metric">
+            <span class="metric-label">Estoque Ninho</span>
+            <strong id="metric-colony-food" class="metric-value accent-green">0</strong>
+          </div>
+          <div class="metric">
+            <span class="metric-label">No Mapa</span>
+            <strong id="metric-remaining" class="metric-value">0</strong>
+          </div>
+          <div class="metric">
+            <span class="metric-label">Ticks</span>
+            <strong id="metric-ticks" class="metric-value mono">0</strong>
+          </div>
+        </div>
+
+        <div class="playback-bar">
+          <button id="btn-play-pause" class="btn btn-primary" type="button">Pausar</button>
+          <div class="speed-group" role="group" aria-label="Velocidade da simulação">
+            <button class="btn-chip active" data-speed="1" type="button">1×</button>
+            <button class="btn-chip" data-speed="2" type="button">2×</button>
+            <button class="btn-chip" data-speed="5" type="button">5×</button>
+            <button class="btn-chip" data-speed="10" type="button">10×</button>
+          </div>
+          <button id="btn-reset" class="btn btn-ghost" type="button">Reiniciar</button>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <section class="stage-column" aria-label="Ambiente da colônia">
+          <div class="toolbar">
+            <div class="tool-group" role="group" aria-label="Ferramentas de interação">
+              <button id="tool-inspect" class="tool-btn active" data-tool="inspect" type="button">
+                <span class="dot dot-neutral"></span>Inspecionar
+              </button>
+              <button id="tool-food" class="tool-btn" data-tool="food" type="button">
+                <span class="dot dot-food"></span>Comida
+              </button>
+              <button id="tool-wall" class="tool-btn" data-tool="wall" type="button">
+                <span class="dot dot-wall"></span>Rocha
+              </button>
+              <button id="tool-alarm" class="tool-btn" data-tool="alarm" type="button">
+                <span class="dot dot-alarm"></span>Alarme
+              </button>
+              <button id="tool-erase" class="tool-btn" data-tool="erase" type="button">
+                <span class="dot dot-erase"></span>Limpar
+              </button>
+            </div>
+
+            <div class="preset-group">
+              <label for="preset-select" class="sr-only">Cenário</label>
+              <select id="preset-select" class="select-input">
+                <option value="open_meadow">Campo Aberto</option>
+                <option value="double_bridge">Ponte Dupla (Caminho Curto vs Longo)</option>
+                <option value="foraging_rings">Câmara com Portais</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="canvas-frame">
+            <canvas id="colony-canvas" aria-label="Simulação interativa do formigueiro"></canvas>
+            <div class="canvas-legend" aria-hidden="true">
+              <span><i class="swatch swatch-home"></i>Feromônio Casa</span>
+              <span><i class="swatch swatch-food"></i>Feromônio Comida</span>
+              <span><i class="swatch swatch-seed"></i>Alimento</span>
+              <span><i class="swatch swatch-alarm"></i>Alarme</span>
+            </div>
+          </div>
+        </section>
+
+        <aside class="inspector-rail" aria-label="Inspetor sensorial e parâmetros">
+          <section class="panel-section">
+            <div class="section-head">
+              <h2>Inspetor Individual</h2>
+              <button id="btn-random-ant" class="btn-link" type="button">Aleatória</button>
+            </div>
+            <div id="ant-inspector-body" class="inspector-body">
+              <p class="inspector-empty">
+                Clique em qualquer formiga no terreno para visualizar em tempo real exatamente o que
+                suas 3 antenas e sensores táteis captam — sem acesso ao estado global.
+              </p>
+            </div>
+          </section>
+
+          <section class="panel-section">
+            <div class="section-head">
+              <h2>Camadas Visuais</h2>
+            </div>
+            <div class="toggle-list">
+              <label class="toggle-row">
+                <input id="layer-home" type="checkbox" checked />
+                <span>Trilha de Casa (HOME)</span>
+              </label>
+              <label class="toggle-row">
+                <input id="layer-food" type="checkbox" checked />
+                <span>Trilha de Comida (FOOD)</span>
+              </label>
+              <label class="toggle-row">
+                <input id="layer-alarm" type="checkbox" checked />
+                <span>Feromônio de Alarme</span>
+              </label>
+              <label class="toggle-row">
+                <input id="layer-sensors" type="checkbox" checked />
+                <span>Antenas da formiga selecionada</span>
+              </label>
+            </div>
+          </section>
+
+          <section class="panel-section">
+            <div class="section-head">
+              <h2>Parâmetros Biológicos</h2>
+            </div>
+            <div class="slider-stack">
+              <label class="slider-field">
+                <span class="slider-meta">
+                  <span>Evaporação</span>
+                  <output id="val-evap" class="mono">0.0045</output>
+                </span>
+                <input
+                  id="param-evap"
+                  type="range"
+                  min="0.001"
+                  max="0.02"
+                  step="0.0005"
+                  value="0.0045"
+                />
+              </label>
+
+              <label class="slider-field">
+                <span class="slider-meta">
+                  <span>Difusão química</span>
+                  <output id="val-diff" class="mono">0.14</output>
+                </span>
+                <input
+                  id="param-diff"
+                  type="range"
+                  min="0.02"
+                  max="0.35"
+                  step="0.01"
+                  value="0.14"
+                />
+              </label>
+
+              <label class="slider-field">
+                <span class="slider-meta">
+                  <span>Ruído exploratório</span>
+                  <output id="val-noise" class="mono">0.24</output>
+                </span>
+                <input
+                  id="param-noise"
+                  type="range"
+                  min="0.06"
+                  max="0.5"
+                  step="0.02"
+                  value="0.24"
+                />
+              </label>
+
+              <label class="slider-field">
+                <span class="slider-meta">
+                  <span>População inicial</span>
+                  <output id="val-pop" class="mono">260</output>
+                </span>
+                <input
+                  id="param-pop"
+                  type="range"
+                  min="40"
+                  max="500"
+                  step="20"
+                  value="260"
+                />
+              </label>
+            </div>
+          </section>
+
+          <section class="panel-section panel-footer">
+            <div class="behavior-breakdown">
+              <div class="breakdown-row">
+                <span>Explorando</span>
+                <strong id="stat-exploring" class="mono">0</strong>
+              </div>
+              <div class="breakdown-row">
+                <span>Seguindo trilha</span>
+                <strong id="stat-following" class="mono accent-amber">0</strong>
+              </div>
+              <div class="breakdown-row">
+                <span>Retornando com comida</span>
+                <strong id="stat-returning" class="mono accent-green">0</strong>
+              </div>
+              <div class="breakdown-row">
+                <span>Trofalaxias (contato)</span>
+                <strong id="stat-trophallaxis" class="mono">0</strong>
+              </div>
+            </div>
+          </section>
+        </aside>
+      </main>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
