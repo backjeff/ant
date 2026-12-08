@@ -107,12 +107,14 @@ const evoIoFeedback = requireEl<HTMLElement>('evo-io-feedback');
 
 const savedStyle = (() => {
   try {
-    const raw = localStorage.getItem('formicarium_style');
-    if (raw === 'realistic_ytong' || raw === 'telemetry_dark') return raw as VisualStyleId;
+    const raw = localStorage.getItem('formicarium_style_v2');
+    if (raw === 'cartoon' || raw === 'realistic_ytong' || raw === 'telemetry_dark') {
+      return raw as VisualStyleId;
+    }
   } catch {
     // Ignore storage restrictions
   }
-  return 'realistic_ytong' as VisualStyleId;
+  return 'cartoon' as VisualStyleId;
 })();
 
 styleSelect.value = savedStyle;
@@ -141,8 +143,8 @@ let latestChampionGenome: NeuralGenomeJSON | null = null;
 const fitnessHistory: FitnessPoint[] = [];
 let evoRunning = false;
 
-// Clean Natural View by default in Realistic Ytong mode; 1 tap switches to full Sensors overlay
-let isCleanView = savedStyle === 'realistic_ytong';
+// Clean Natural View by default in Cartoon / Realistic modes; 1 tap switches to full Sensors overlay
+let isCleanView = savedStyle !== 'telemetry_dark';
 
 const layers: RenderLayers = {
   showHomePheromone: !isCleanView,
@@ -245,7 +247,7 @@ function activateBrain(mode: 'bio' | 'neural', genome?: NeuralGenomeJSON): void 
     postSim({ type: 'setBrain', mode: 'bio' });
     btnBrainBio.classList.add('active');
     btnBrainNeural.classList.remove('active');
-    activeBrainLabel.textContent = 'Messor barbarus v0.8';
+    activeBrainLabel.textContent = 'Messor barbarus v0.9';
   } else {
     postSim({ type: 'setBrain', mode: 'neural', genome });
     btnBrainNeural.classList.add('active');
@@ -290,6 +292,7 @@ function applyToolAt(worldX: number, worldY: number, isClick: boolean): void {
     return;
   }
   if (activeTool === 'intruder' && !isClick) return;
+  renderer.invalidateField();
   postSim({ type: 'applyTool', tool: activeTool, x: worldX, y: worldY });
 }
 
@@ -323,12 +326,12 @@ styleSelect.addEventListener('change', () => {
   const nextStyle = styleSelect.value as VisualStyleId;
   renderer.setStyle(nextStyle);
   try {
-    localStorage.setItem('formicarium_style', nextStyle);
+    localStorage.setItem('formicarium_style_v2', nextStyle);
   } catch {
     // Ignore storage restrictions
   }
-  // Automatically show sensor layers when switching to Dark Telemetry, clean view for Realistic
-  isCleanView = nextStyle === 'realistic_ytong';
+  // Clean Natural View for Cartoon/Realistic, Sensors overlay for Dark Telemetry
+  isCleanView = nextStyle !== 'telemetry_dark';
   layers.showHumidity = !isCleanView;
   layers.showTemperature = !isCleanView;
   layers.showHomePheromone = !isCleanView;

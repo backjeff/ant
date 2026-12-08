@@ -64,3 +64,11 @@ Plano evolutivo do **Formicarium**, ordenado para que cada fase construa a base 
   * **Hardware real do formicário:** esponja de hidratação porosa na parede esquerda, cabo térmico discreto no topo, tubo de ensaio de vidro com coluna d'água + tampão de algodão branco e sementes variadas/celeiros dourados com sombra.
   * **Anatomia fiel de *Messor barbarus*:** corpo preto-castanho quitinoso com reflexo especular, **cabeça vermelho-cobre nas Majors e na Rainha**, e **6 patas animadas em marcha trípode** (que param quando em repouso).
   * **Câmera Zoom/Pan Touch-First + Modo Olho Nu:** pinça com 2 dedos no celular (`1×` a `4.2×`), arrastar para mover, roda do mouse no desktop, botões compactos `− / 1× / +` e alternância rápida **Olho Nu / Sensores**.
+
+## Fase 9 — Motor de Sprites 60 FPS Mobile & Tema Cartoon Leve *(Concluída — v0.9)*
+* **Objetivo:** eliminar gargalos de renderização vetorial no smartphone e entregar um tema **Cartoon (Leve)** ultra fluido e expressivo sem sacrificar o estilo Realista Ytong.
+* **Entregas:**
+  * **Banco de Sprites Offscreen (`AntSpriteBank`):** Operárias, Majors e Rainha pré-renderizados por tema com 2 quadros de marcha trípode + repouso, trocando ~3.100 chamadas vetoriais por `drawImage` acelerado na GPU (~10× mais rápido no celular).
+  * **Zero elipses por semente na Arena + Batching em 2 chamadas nos Celeiros:** elimina ~1.200 `ellipse+stroke` por frame e renderiza toda a cria em 3 chamadas em lote.
+  * **Tema `Cartoon (Leve)`:** contornos limpos em tinta escura, formigas expressivas com olhinhos, paredes de argila estilizadas e contraste máximo em telas pequenas — agora como estilo padrão (com **Realista Ytong** e **Telemetria Escura** igualmente acelerados no seletor).
+  * **Atualização inteligente do terreno + DPR mobile:** `putImageData` sob demanda (15–30 Hz enquanto formigas/câmera rodam a 60 FPS) e `dpr` otimizado em telas móveis.

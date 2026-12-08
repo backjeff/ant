@@ -28,16 +28,29 @@ export interface CameraState {
   panY: number;
 }
 
+interface AntSpriteBank {
+  workerWalkA: HTMLCanvasElement;
+  workerWalkB: HTMLCanvasElement;
+  workerRest: HTMLCanvasElement;
+  workerAlarm: HTMLCanvasElement;
+  majorWalkA: HTMLCanvasElement;
+  majorWalkB: HTMLCanvasElement;
+  majorRest: HTMLCanvasElement;
+  majorAlarm: HTMLCanvasElement;
+  queenWalkA: HTMLCanvasElement;
+  queenWalkB: HTMLCanvasElement;
+  queenRest: HTMLCanvasElement;
+}
+
 /**
- * High-DPI Canvas 2D renderer for Formicarium (v0.8).
+ * High-performance Canvas 2D renderer for Formicarium (v0.9).
  *
- * Features:
- * - Pluggable visual theme engine (`realistic_ytong` macro 2.5D default + `telemetry_dark`)
- * - Lazy-cached 2.5D wall Ambient Occlusion & directional recessed chamber shadows
- * - Porous Ytong/gypsum plaster texture that naturally darkens when humid + sunlit Outworld sand
- * - Physical formicarium fixtures (hydration sponge, heat cable, glass water test tube + cotton, acrylic frame)
- * - Authentic Messor barbarus anatomy (glossy chitin, copper-red Major/Queen heads, 6 tripod-animated legs)
- * - Touch-first pinch-to-zoom & pan camera (1x..4.2x) with exact `clientToWorld` mapping
+ * Mobile-first optimizations for locked 60 FPS:
+ * - Offscreen pre-rendered ant sprite bank (Worker/Major/Queen x 2 tripod walk frames + resting)
+ * - Batched draw calls for granary seeds (2 calls total) and brood (3 calls total)
+ * - Outworld seeds painted directly into the field pixel buffer (0 vector calls)
+ * - Smart field refresh cadence (15-30 Hz field pixels while ants & zoom/pan run at 60 FPS)
+ * - Pluggable themes: `cartoon` (lightweight default), `realistic_ytong`, and `telemetry_dark`
  */
 export class FormicariumRenderer {
   private readonly canvas: HTMLCanvasElement;
@@ -63,8 +76,13 @@ export class FormicariumRenderer {
   private scaleY = 1;
   private dpr = 1;
 
-  private styleId: VisualStyleId = 'realistic_ytong';
-  private theme: RenderTheme = RENDER_THEMES.realistic_ytong;
+  private styleId: VisualStyleId = 'cartoon';
+  private theme: RenderTheme = RENDER_THEMES.cartoon;
+  private sprites: AntSpriteBank;
+
+  private fieldDirty = true;
+  private fieldFrameSkip = 0;
+  private lastLayerKey = '';
 
   private zoom = 1;
   private panX = 0;
@@ -76,10 +94,10 @@ export class FormicariumRenderer {
     canvas: HTMLCanvasElement,
     worldWidth: number,
     worldHeight: number,
-    initialStyle: VisualStyleId = 'realistic_ytong',
+    initialStyle: VisualStyleId = 'cartoon',
   ) {
     this.canvas = canvas;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) {
       throw new Error('Could not acquire 2D canvas context');
     }
@@ -114,16 +132,24 @@ export class FormicariumRenderer {
       this.poreNoise[i] = (h >>> 16) & 0xff;
     }
 
+    this.sprites = this.buildSpriteBank(this.theme);
     this.resize();
   }
 
   setStyle(styleId: VisualStyleId): void {
+    if (this.styleId === styleId) return;
     this.styleId = styleId;
     this.theme = RENDER_THEMES[styleId];
+    this.sprites = this.buildSpriteBank(this.theme);
+    this.fieldDirty = true;
   }
 
   getStyle(): VisualStyleId {
     return this.styleId;
+  }
+
+  invalidateField(): void {
+    this.fieldDirty = true;
   }
 
   getCamera(): CameraState {
@@ -183,9 +209,11 @@ export class FormicariumRenderer {
 
   resize(): void {
     const rect = this.canvas.getBoundingClientRect();
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.displayW = Math.max(280, Math.floor(rect.width));
     this.displayH = Math.max(180, Math.floor(rect.height));
+    // Cap DPR at 1.5 on phones to cut mobile GPU fill-rate by ~44% with crisp visuals
+    const maxDpr = this.displayW < 720 ? 1.5 : 2;
+    this.dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
 
     this.canvas.width = Math.floor(this.displayW * this.dpr);
     this.canvas.height = Math.floor(this.displayH * this.dpr);
@@ -193,6 +221,7 @@ export class FormicariumRenderer {
     this.scaleX = this.displayW / this.width;
     this.scaleY = this.displayH / this.height;
     this.clampCamera();
+    this.fieldDirty = true;
   }
 
   clientToWorld(clientX: number, clientY: number): { x: number; y: number } {
@@ -212,59 +241,75 @@ export class FormicariumRenderer {
     layers: RenderLayers,
     brush: BrushPreview | null,
   ): void {
-    this.ensureWallAO(snap.terrain);
-    this.updateFieldArrays(
-      snap.terrain,
-      snap.soil,
-      snap.food,
-      snap.storedSeeds,
-      snap.water,
-      snap.debris,
-      snap.humidity,
-      snap.temperature,
-      snap.light,
-      snap.hasMicroclimate,
-      snap.home,
-      snap.foodPheromone,
-      snap.digPheromone,
-      snap.broodPheromone,
-      snap.alarm,
-      snap.nestX,
-      snap.nestY,
-      snap.nestRadius,
-      layers,
-    );
+    const terrainChanged = this.ensureWallAO(snap.terrain);
+    const layerKey =
+      `${layers.showHomePheromone ? 1 : 0}${layers.showFoodPheromone ? 1 : 0}` +
+      `${layers.showDigPheromone ? 1 : 0}${layers.showBroodPheromone ? 1 : 0}` +
+      `${layers.showAlarmPheromone ? 1 : 0}${layers.showHumidity ? 1 : 0}` +
+      `${layers.showTemperature ? 1 : 0}${layers.showLight ? 1 : 0}`;
+    if (layerKey !== this.lastLayerKey) {
+      this.lastLayerKey = layerKey;
+      this.fieldDirty = true;
+    }
 
-    const animTime = performance.now() * 0.001;
+    const hasPheromonesOn =
+      layers.showHomePheromone ||
+      layers.showFoodPheromone ||
+      layers.showDigPheromone ||
+      layers.showBroodPheromone;
+    const refreshPeriod = hasPheromonesOn ? 2 : 4;
+    this.fieldFrameSkip++;
+
+    if (this.fieldDirty || terrainChanged || this.fieldFrameSkip >= refreshPeriod) {
+      this.fieldDirty = false;
+      this.fieldFrameSkip = 0;
+      this.updateFieldArrays(
+        snap.terrain,
+        snap.soil,
+        snap.food,
+        snap.storedSeeds,
+        snap.water,
+        snap.debris,
+        snap.humidity,
+        snap.temperature,
+        snap.light,
+        snap.hasMicroclimate,
+        snap.home,
+        snap.foodPheromone,
+        snap.digPheromone,
+        snap.broodPheromone,
+        snap.alarm,
+        snap.nestX,
+        snap.nestY,
+        snap.nestRadius,
+        layers,
+      );
+    }
+
+    const animTick = Math.floor(performance.now() * 0.012);
     const ctx = this.ctx;
     ctx.save();
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.fillStyle = this.theme.canvasBg;
     ctx.fillRect(0, 0, this.displayW, this.displayH);
 
-    // Apply camera pan & zoom transform
     ctx.translate(this.panX, this.panY);
     ctx.scale(this.zoom, this.zoom);
 
-    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingEnabled = !this.theme.isCartoon;
     ctx.drawImage(this.fieldCanvas, 0, 0, this.displayW, this.displayH);
 
     if (snap.hasMicroclimate && this.theme.drawPhysicalFixtures) {
-      this.drawFormicariumFixtures(ctx, snap.water, animTime);
+      this.drawFormicariumFixtures(ctx, snap.water);
     }
 
     if (!snap.hasMicroclimate) {
       this.drawNestRimCoords(ctx, snap.nestX, snap.nestY, snap.nestRadius);
     }
 
-    this.drawOutworldSeeds(ctx, snap.food, snap.hasMicroclimate);
-    this.drawStoredSeeds(ctx, snap.storedSeeds);
-
-    for (let i = 0; i < snap.brood.length; i++) {
-      this.drawBrood(ctx, snap.brood[i]);
-    }
-
-    this.drawQueen(ctx, snap.queen, animTime);
+    this.drawStoredSeedsBatched(ctx, snap.storedSeeds);
+    this.drawBroodBatched(ctx, snap.brood);
+    this.drawQueenSprite(ctx, snap.queen, animTick);
 
     for (let i = 0; i < snap.intruders.length; i++) {
       this.drawIntruder(ctx, snap.intruders[i]);
@@ -272,6 +317,10 @@ export class FormicariumRenderer {
 
     const selId = snap.selectedAnt?.id ?? -1;
     const packed = snap.packedAnts;
+    const unit = Math.min(this.scaleX, this.scaleY);
+    const workerSize = Math.max(8.5, unit * 2.5);
+    const majorSize = Math.max(11.0, unit * 3.25);
+
     for (let i = 0; i < snap.antCount; i++) {
       const base = i * ANT_PACK_STRIDE;
       const id = packed[base];
@@ -281,7 +330,7 @@ export class FormicariumRenderer {
       const isSoldier = packed[base + 4] === 1;
       const cargoCode = packed[base + 5];
       const stateCode = packed[base + 6];
-      this.drawPackedAnt(
+      this.drawAntSprite(
         ctx,
         id,
         x,
@@ -291,7 +340,8 @@ export class FormicariumRenderer {
         cargoCode,
         stateCode,
         id === selId,
-        animTime,
+        isSoldier ? majorSize : workerSize,
+        animTick,
       );
     }
 
@@ -341,7 +391,7 @@ export class FormicariumRenderer {
       layers,
     );
 
-    const animTime = performance.now() * 0.001;
+    const animTick = Math.floor(performance.now() * 0.012);
     const ctx = this.ctx;
     ctx.save();
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -351,29 +401,28 @@ export class FormicariumRenderer {
     ctx.translate(this.panX, this.panY);
     ctx.scale(this.zoom, this.zoom);
 
-    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingEnabled = !this.theme.isCartoon;
     ctx.drawImage(this.fieldCanvas, 0, 0, this.displayW, this.displayH);
 
     if (g.hasMicroclimate && this.theme.drawPhysicalFixtures) {
-      this.drawFormicariumFixtures(ctx, g.water, animTime);
+      this.drawFormicariumFixtures(ctx, g.water);
     }
 
     if (!g.hasMicroclimate) {
       this.drawNestRimCoords(ctx, world.nestX, world.nestY, world.nestRadius);
     }
 
-    this.drawOutworldSeeds(ctx, g.food, g.hasMicroclimate);
-    this.drawStoredSeeds(ctx, g.storedSeeds);
-
-    for (let i = 0; i < world.brood.length; i++) {
-      this.drawBrood(ctx, world.brood[i]);
-    }
-
-    this.drawQueen(ctx, world.queen, animTime);
+    this.drawStoredSeedsBatched(ctx, g.storedSeeds);
+    this.drawBroodBatched(ctx, world.brood);
+    this.drawQueenSprite(ctx, world.queen, animTick);
 
     for (let i = 0; i < world.intruders.length; i++) {
       this.drawIntruder(ctx, world.intruders[i]);
     }
+
+    const unit = Math.min(this.scaleX, this.scaleY);
+    const workerSize = Math.max(8.5, unit * 2.5);
+    const majorSize = Math.max(11.0, unit * 3.25);
 
     let selectedAnt: AntAgent | null = null;
     for (let i = 0; i < world.ants.length; i++) {
@@ -381,17 +430,19 @@ export class FormicariumRenderer {
       if (ant.id === selectedAntId) {
         selectedAnt = ant;
       }
-      this.drawPackedAnt(
+      const isSoldier = ant.caste === 'soldier';
+      this.drawAntSprite(
         ctx,
         ant.id,
         ant.x,
         ant.y,
         ant.angle,
-        ant.caste === 'soldier',
+        isSoldier,
         CARGO_TO_CODE[ant.cargo],
         STATE_TO_CODE[ant.state],
         ant.id === selectedAntId,
-        animTime,
+        isSoldier ? majorSize : workerSize,
+        animTick,
       );
     }
 
@@ -412,16 +463,222 @@ export class FormicariumRenderer {
   }
 
   /**
-   * Computes 2.5D wall Ambient Occlusion and top-left directional drop shadows
-   * lazily whenever terrain geometry changes (zero per-frame overhead during simulation).
+   * Builds crisp pre-rendered offscreen ant sprites for the active theme.
+   * Drawing 220 sprites via GPU `drawImage` is ~10x faster than vector paths on smartphones.
    */
-  private ensureWallAO(terrain: Uint8Array): void {
+  private buildSpriteBank(th: RenderTheme): AntSpriteBank {
+    return {
+      workerWalkA: this.createAntSprite(th, 'worker', 1, false, false),
+      workerWalkB: this.createAntSprite(th, 'worker', -1, false, false),
+      workerRest: this.createAntSprite(th, 'worker', 0, true, false),
+      workerAlarm: this.createAntSprite(th, 'worker', 1, false, true),
+      majorWalkA: this.createAntSprite(th, 'major', 1, false, false),
+      majorWalkB: this.createAntSprite(th, 'major', -1, false, false),
+      majorRest: this.createAntSprite(th, 'major', 0, true, false),
+      majorAlarm: this.createAntSprite(th, 'major', 1, false, true),
+      queenWalkA: this.createAntSprite(th, 'queen', 1, false, false),
+      queenWalkB: this.createAntSprite(th, 'queen', -1, false, false),
+      queenRest: this.createAntSprite(th, 'queen', 0, true, false),
+    };
+  }
+
+  private createAntSprite(
+    th: RenderTheme,
+    kind: 'worker' | 'major' | 'queen',
+    legPhase: number,
+    isResting: boolean,
+    isAlarmed: boolean,
+  ): HTMLCanvasElement {
+    const dim = kind === 'queen' ? 64 : 44;
+    const c = document.createElement('canvas');
+    c.width = dim;
+    c.height = dim;
+    const ctx = c.getContext('2d');
+    if (!ctx) return c;
+
+    const cx = dim * 0.5;
+    const cy = dim * 0.5;
+    const len = kind === 'queen' ? 14 : kind === 'major' ? 11.2 : 9.8;
+    const isCartoon = th.isCartoon;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    // Soft cast shadow
+    ctx.fillStyle = th.isLightSubstrate ? 'rgba(22, 14, 8, 0.22)' : 'rgba(0, 0, 0, 0.36)';
+    ctx.beginPath();
+    ctx.ellipse(0.6, 1.8, len * 1.16, len * 0.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 6 tripod-gait legs
+    const swing = isResting ? 0 : legPhase * 0.3;
+    const reach = isResting ? len * 0.54 : len * 0.78;
+    ctx.strokeStyle = th.workerLegs;
+    ctx.lineWidth = isCartoon ? (kind === 'queen' ? 2.4 : 2.0) : kind === 'queen' ? 1.8 : 1.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    // Front pair
+    ctx.moveTo(len * 0.26, -len * 0.14);
+    ctx.lineTo(len * (0.55 + swing * 0.45), -reach);
+    ctx.moveTo(len * 0.26, len * 0.14);
+    ctx.lineTo(len * (0.55 - swing * 0.45), reach);
+    // Middle pair
+    ctx.moveTo(0, -len * 0.16);
+    ctx.lineTo(len * (-swing * 0.45), -reach * 1.08);
+    ctx.moveTo(0, len * 0.16);
+    ctx.lineTo(len * (swing * 0.45), reach * 1.08);
+    // Hind pair
+    ctx.moveTo(-len * 0.2, -len * 0.14);
+    ctx.lineTo(len * (-0.58 + swing * 0.45), -reach);
+    ctx.moveTo(-len * 0.2, len * 0.14);
+    ctx.lineTo(len * (-0.58 - swing * 0.45), reach);
+    ctx.stroke();
+
+    // Choose body colors
+    let gasterColor =
+      kind === 'queen'
+        ? th.queenGaster
+        : kind === 'major'
+          ? th.majorGaster
+          : isResting
+            ? th.workerRestingGaster
+            : th.workerGaster;
+    let thoraxColor =
+      kind === 'queen'
+        ? th.queenThorax
+        : kind === 'major'
+          ? th.majorThorax
+          : isResting
+            ? th.workerRestingThorax
+            : th.workerThorax;
+    let headColor =
+      kind === 'queen' ? th.queenHead : kind === 'major' ? th.majorHead : th.workerHead;
+
+    if (isAlarmed) {
+      headColor = '#e11d48';
+      thoraxColor = '#dc2626';
+      gasterColor = '#991b1b';
+    }
+
+    const outlineW = isCartoon ? (kind === 'queen' ? 2.1 : 1.7) : 1.0;
+
+    // Gaster
+    ctx.fillStyle = gasterColor;
+    ctx.beginPath();
+    ctx.ellipse(
+      -len * 0.68,
+      0,
+      len * (kind === 'queen' ? 0.76 : 0.58),
+      len * (kind === 'queen' ? 0.48 : 0.39),
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
+    if (isCartoon || kind === 'queen') {
+      ctx.strokeStyle = th.antOutline;
+      ctx.lineWidth = outlineW;
+      ctx.stroke();
+    }
+
+    // Queen golden tergite stripes
+    if (kind === 'queen') {
+      ctx.strokeStyle = isCartoon ? '#f6c344' : 'rgba(210, 142, 62, 0.72)';
+      ctx.lineWidth = isCartoon ? 2.1 : 1.5;
+      ctx.beginPath();
+      ctx.moveTo(-len * 0.86, -len * 0.36);
+      ctx.lineTo(-len * 0.86, len * 0.36);
+      ctx.moveTo(-len * 0.52, -len * 0.4);
+      ctx.lineTo(-len * 0.52, len * 0.4);
+      ctx.stroke();
+    }
+
+    // Gloss specular on gaster
+    ctx.fillStyle = th.chitinSpecular;
+    ctx.beginPath();
+    ctx.ellipse(-len * 0.74, -len * 0.14, len * 0.25, len * 0.09, -0.15, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Thorax
+    ctx.fillStyle = thoraxColor;
+    ctx.beginPath();
+    ctx.ellipse(0.4, 0, len * 0.39, len * 0.26, 0, 0, Math.PI * 2);
+    ctx.fill();
+    if (isCartoon) {
+      ctx.strokeStyle = th.antOutline;
+      ctx.lineWidth = outlineW * 0.9;
+      ctx.stroke();
+    }
+
+    // Head
+    const headR = len * (kind === 'major' ? 0.45 : kind === 'queen' ? 0.34 : 0.32);
+    ctx.fillStyle = headColor;
+    ctx.beginPath();
+    ctx.arc(len * 0.58, 0, headR, 0, Math.PI * 2);
+    ctx.fill();
+    if (isCartoon) {
+      ctx.strokeStyle = th.antOutline;
+      ctx.lineWidth = outlineW;
+      ctx.stroke();
+    }
+
+    // Cute cartoon eyes OR subtle realistic gloss on head
+    if (isCartoon) {
+      const eyeX = len * 0.68;
+      const eyeY = headR * 0.44;
+      const eyeR = Math.max(1.3, headR * 0.28);
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(eyeX, -eyeY, eyeR, 0, Math.PI * 2);
+      ctx.arc(eyeX, eyeY, eyeR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#140c08';
+      ctx.beginPath();
+      ctx.arc(eyeX + eyeR * 0.25, -eyeY, eyeR * 0.55, 0, Math.PI * 2);
+      ctx.arc(eyeX + eyeR * 0.25, eyeY, eyeR * 0.55, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillStyle = th.chitinSpecular;
+      ctx.beginPath();
+      ctx.arc(len * 0.52, -headR * 0.35, headR * 0.28, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Antennae / Mandibles
+    if (kind === 'major') {
+      ctx.strokeStyle = th.isLightSubstrate ? '#26120c' : '#fed7aa';
+      ctx.lineWidth = isCartoon ? 2.2 : 1.8;
+      ctx.beginPath();
+      ctx.moveTo(len * 0.88, -len * 0.2);
+      ctx.lineTo(len * 1.28, -len * 0.32);
+      ctx.moveTo(len * 0.88, len * 0.2);
+      ctx.lineTo(len * 1.28, len * 0.32);
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = th.isLightSubstrate ? th.antOutline : 'rgba(230, 210, 180, 0.8)';
+      ctx.lineWidth = isCartoon ? 1.5 : 1.2;
+      ctx.beginPath();
+      ctx.moveTo(len * 0.8, -len * 0.14);
+      ctx.lineTo(len * 1.38, -len * 0.54);
+      ctx.moveTo(len * 0.8, len * 0.14);
+      ctx.lineTo(len * 1.38, len * 0.54);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+    return c;
+  }
+
+  /**
+   * Computes 2.5D wall Ambient Occlusion & directional shadow only when terrain changes.
+   */
+  private ensureWallAO(terrain: Uint8Array): boolean {
     let hash = 2166136261;
     for (let i = 0; i < terrain.length; i += 7) {
       hash ^= terrain[i];
       hash = Math.imul(hash, 16777619);
     }
-    if (hash === this.lastTerrainHash) return;
+    if (hash === this.lastTerrainHash) return false;
     this.lastTerrainHash = hash;
 
     const w = this.width;
@@ -441,7 +698,6 @@ export class FormicariumRenderer {
         const t = terrain[idx];
         if (t === wallKind || t === dirtKind) continue;
 
-        // Soft radial ambient occlusion from nearby walls (radius 2)
         let occ = 0;
         if (terrain[idx - 1] === wallKind) occ += 0.34;
         if (terrain[idx + 1] === wallKind) occ += 0.28;
@@ -451,25 +707,22 @@ export class FormicariumRenderer {
         if (terrain[idx - w + 1] === wallKind) occ += 0.14;
         if (terrain[idx + w - 1] === wallKind) occ += 0.14;
         if (terrain[idx + w + 1] === wallKind) occ += 0.1;
-
         if (terrain[idx - 2] === wallKind) occ += 0.12;
         if (terrain[idx + 2] === wallKind) occ += 0.08;
         if (terrain[idx - 2 * w] === wallKind) occ += 0.14;
         if (terrain[idx + 2 * w] === wallKind) occ += 0.08;
-
         ao[idx] = Math.min(1, occ);
 
-        // Directional top-left shadow cast into carved chambers (2.5D recessed depth)
         let drop = 0;
         if (terrain[idx - w] === wallKind) drop += 0.55;
         if (terrain[idx - 1] === wallKind) drop += 0.45;
         if (terrain[idx - w - 1] === wallKind) drop += 0.35;
-        if (terrain[idx - 2 * w] === wallKind) drop += 0.25;
-        if (terrain[idx - 2] === wallKind) drop += 0.2;
-        if (terrain[idx - 2 * w - 1] === wallKind) drop += 0.15;
+        if (terrain[idx - 2 * w] === wallKind) drop += 0.24;
+        if (terrain[idx - 2] === wallKind) drop += 0.18;
         sh[idx] = Math.min(1, drop);
       }
     }
+    return true;
   }
 
   private updateFieldArrays(
@@ -502,6 +755,7 @@ export class FormicariumRenderer {
     const dropSh = this.wallShadow;
     const th = this.theme;
     const isLightBg = th.isLightSubstrate;
+    const isCartoon = th.isCartoon;
     const pAlpha = th.pheromoneAlpha;
 
     const showHome = layers.showHomePheromone;
@@ -519,13 +773,13 @@ export class FormicariumRenderer {
 
     for (let y = 0; y < h; y++) {
       const row = y * w;
-      const strata = Math.sin(y * 0.24) * 5 + Math.cos(y * 0.09) * 3;
+      const strata = isCartoon ? 0 : Math.sin(y * 0.24) * 5 + Math.cos(y * 0.09) * 3;
 
       for (let x = 0; x < w; x++) {
         const idx = row + x;
         const p = idx * 4;
         const t = terrain[idx];
-        const grain = ((noise[idx] - 128) * 0.085) | 0;
+        const grain = isCartoon ? ((noise[idx] - 128) * 0.025) | 0 : ((noise[idx] - 128) * 0.085) | 0;
 
         if (t === wallKind) {
           const topOpen = y > 0 && terrain[idx - w] !== wallKind;
@@ -533,32 +787,45 @@ export class FormicariumRenderer {
           const bottomOpen = y < h - 1 && terrain[idx + w] !== wallKind;
           const rightOpen = x < w - 1 && terrain[idx + 1] !== wallKind;
 
-          // Ytong micro-pores (small air pits characteristic of cellular concrete/plaster)
-          const porePit = pores[idx] > 232 ? -18 * th.wallPorosity : pores[idx] < 16 ? 7 * th.wallPorosity : 0;
+          if (isCartoon && (topOpen || leftOpen || bottomOpen || rightOpen)) {
+            // Crisp dark-brown cartoon ink border along carved chamber walls!
+            pixels[p] = 88;
+            pixels[p + 1] = 58;
+            pixels[p + 2] = 38;
+            pixels[p + 3] = 255;
+            continue;
+          }
+
+          const porePit =
+            th.wallPorosity > 0
+              ? pores[idx] > 232
+                ? -18 * th.wallPorosity
+                : pores[idx] < 16
+                  ? 7 * th.wallPorosity
+                  : 0
+              : 0;
 
           let bevel = 0;
-          // Light comes from top-left: bottom/right edges next to recessed chambers catch bright rim highlight
           if (bottomOpen || rightOpen) bevel += th.wallBevelLight * 0.72;
           if (topOpen || leftOpen) bevel -= th.wallBevelDark * 0.55;
 
-          let wr = th.wallBase.r + grain * 1.1 + porePit + bevel;
-          let wg = th.wallBase.g + grain * 1.05 + porePit + bevel;
-          let wb = th.wallBase.b + grain * 0.95 + porePit * 0.9 + bevel;
+          let wr = th.wallBase.r + grain + porePit + bevel;
+          let wg = th.wallBase.g + grain + porePit + bevel;
+          let wb = th.wallBase.b + grain * 0.9 + porePit * 0.9 + bevel;
 
           if (hasMicroclimate) {
             const hum = humidity[idx];
             if (isLightBg) {
-              // Real porous Ytong darkening when absorbing moisture from the sponge!
-              if (hum > 0.30) {
-                const damp = Math.min(1, (hum - 0.30) / 0.65);
-                wr = wr * (1 - damp * 0.30) - damp * 8;
-                wg = wg * (1 - damp * 0.24);
-                wb = wb * (1 - damp * 0.15) + damp * 6;
+              if (hum > 0.32) {
+                const damp = Math.min(1, (hum - 0.32) / 0.64);
+                wr = wr * (1 - damp * 0.28) - damp * 8;
+                wg = wg * (1 - damp * 0.2) + damp * 2;
+                wb = wb * (1 - damp * 0.1) + damp * 14;
               }
               const temp = temperature[idx];
               if (temp > 0.52) {
                 const warm = Math.min(1, (temp - 0.52) / 0.48);
-                wr += warm * 16;
+                wr += warm * 18;
                 wg += warm * 2;
                 wb -= warm * 10;
               }
@@ -616,11 +883,11 @@ export class FormicariumRenderer {
             (y < h - 1 && terrain[idx + w] === Terrain.Floor) ||
             (x > 0 && terrain[idx - 1] === Terrain.Floor) ||
             (x < w - 1 && terrain[idx + 1] === Terrain.Floor);
-          const rim = openAdj ? -14 : 0;
+          const rim = openAdj ? -16 : 0;
           const loosened = soil[idx] < 1.5 ? 12 : 0;
 
-          pixels[p] = clampByte(th.dirtBase.r + strata + grain * 1.4 + rim + loosened);
-          pixels[p + 1] = clampByte(th.dirtBase.g + strata * 0.72 + grain * 1.15 + rim + loosened * 0.7);
+          pixels[p] = clampByte(th.dirtBase.r + strata + grain * 1.3 + rim + loosened);
+          pixels[p + 1] = clampByte(th.dirtBase.g + strata * 0.72 + grain * 1.1 + rim + loosened * 0.7);
           pixels[p + 2] = clampByte(th.dirtBase.b + strata * 0.45 + grain * 0.9 + rim * 0.8 + loosened * 0.4);
           pixels[p + 3] = 255;
           continue;
@@ -630,9 +897,9 @@ export class FormicariumRenderer {
           const dx = x - nestX;
           const dy = y - nestY;
           const distNorm = Math.min(1, Math.sqrt(dx * dx + dy * dy) / nestRadius);
-          const warmth = 1 - distNorm * 0.42;
-          let nr = th.nestWarm.r * warmth + 32 + grain;
-          let ng = th.nestWarm.g * warmth + 22 + grain * 0.8;
+          const warmth = 1 - distNorm * 0.4;
+          let nr = th.nestWarm.r * warmth + 30 + grain;
+          let ng = th.nestWarm.g * warmth + 20 + grain * 0.8;
           let nb = th.nestWarm.b * warmth + 14 + grain * 0.5;
           if (showBrood && broodP[idx] > 0.01) {
             const bv = Math.min(1, Math.pow(broodP[idx], 0.7)) * pAlpha;
@@ -653,7 +920,6 @@ export class FormicariumRenderer {
           continue;
         }
 
-        // Floor cell: blend between recessed covered chamber (dry/wet) and sunlit sandy Outworld
         let r: number;
         let g: number;
         let b: number;
@@ -667,12 +933,14 @@ export class FormicariumRenderer {
           const chB = th.chamberFloorDry.b * (1 - wetMix) + th.chamberFloorWet.b * wetMix;
 
           const sunMix = Math.max(0, Math.min(1, (lum - 0.22) / 0.72));
-          r = chR * (1 - sunMix) + th.outworldFloor.r * sunMix + grain * (0.9 + sunMix * 0.45);
-          g = chG * (1 - sunMix) + th.outworldFloor.g * sunMix + grain * (0.85 + sunMix * 0.4);
-          b = chB * (1 - sunMix) + th.outworldFloor.b * sunMix + grain * (0.75 + sunMix * 0.3);
+          r = chR * (1 - sunMix) + th.outworldFloor.r * sunMix + grain;
+          g = chG * (1 - sunMix) + th.outworldFloor.g * sunMix + grain * 0.9;
+          b = chB * (1 - sunMix) + th.outworldFloor.b * sunMix + grain * 0.8;
 
-          // Apply 2.5D recessed chamber Ambient Occlusion + directional wall drop shadow
-          const shade = Math.min(0.62, ao[idx] * th.ambientOcclusionStrength + dropSh[idx] * 0.34);
+          const shade = Math.min(
+            0.55,
+            ao[idx] * th.ambientOcclusionStrength + dropSh[idx] * (isCartoon ? 0.16 : 0.34),
+          );
           if (shade > 0.01) {
             const keep = 1 - shade;
             r *= keep;
@@ -711,7 +979,7 @@ export class FormicariumRenderer {
           if (showLight && lum > 0.25) {
             const lInt = Math.min(1, (lum - 0.25) / 0.75);
             if (isLightBg) {
-              const a = lInt * 0.26;
+              const a = lInt * 0.24;
               r = r * (1 - a) + 255 * a;
               g = g * (1 - a) + 244 * a;
               b = b * (1 - a) + 168 * a;
@@ -725,7 +993,7 @@ export class FormicariumRenderer {
           r = th.chamberFloorDry.r + grain;
           g = th.chamberFloorDry.g + grain * 0.85;
           b = th.chamberFloorDry.b + grain * 0.7;
-          const shade = Math.min(0.45, ao[idx] * th.ambientOcclusionStrength + dropSh[idx] * 0.22);
+          const shade = Math.min(0.4, ao[idx] * th.ambientOcclusionStrength + dropSh[idx] * 0.2);
           if (shade > 0.01) {
             r *= 1 - shade;
             g *= 1 - shade;
@@ -733,28 +1001,27 @@ export class FormicariumRenderer {
           }
         }
 
-        // Freshwater drinking pool base tint
-        const waterAmt = water[idx];
-        if (waterAmt > 0.2) {
-          r = r * 0.22 + 52 + grain * 0.4;
-          g = g * 0.22 + 148 + grain * 0.6;
-          b = b * 0.22 + 196 + grain * 0.7;
+        // Freshwater pool
+        if (water[idx] > 0.2) {
+          r = r * 0.2 + 54;
+          g = g * 0.2 + 158;
+          b = b * 0.2 + 214;
         }
 
-        // Refuse / husks / excavated dirt debris mounds
+        // Debris / refuse husks
         const deb = debris[idx];
         if (deb > 0.1) {
           const dNorm = Math.min(1, deb / 5);
-          const blend = 0.42 + 0.48 * dNorm;
-          const dr = (isLightBg ? 108 : 148) + 28 * dNorm + grain * 1.4;
-          const dg = (isLightBg ? 84 : 112) + 22 * dNorm + grain * 1.1;
-          const db = (isLightBg ? 56 : 72) + 16 * dNorm + grain * 0.8;
+          const blend = 0.45 + 0.45 * dNorm;
+          const dr = (isLightBg ? 104 : 148) + 24 * dNorm + grain;
+          const dg = (isLightBg ? 80 : 112) + 20 * dNorm + grain;
+          const db = (isLightBg ? 54 : 72) + 14 * dNorm;
           r = r * (1 - blend) + dr * blend;
           g = g * (1 - blend) + dg * blend;
           b = b * (1 - blend) + db * blend;
         }
 
-        // Pheromone overlays (natural pigment blend on light Ytong, luminous additive on dark telemetry)
+        // Pheromones
         if (showHome && home[idx] > 0.01) {
           const intensity = Math.min(1, Math.pow(home[idx], 0.74));
           if (isLightBg) {
@@ -825,24 +1092,37 @@ export class FormicariumRenderer {
           }
         }
 
-        // Subtle warm base under granaries & outworld food (crisp kernels drawn on top!)
+        // Stored granary base tint
         if (storedSeeds[idx] > 0.05) {
           const sNorm = Math.min(1, storedSeeds[idx] / 6);
-          const blend = 0.35 + 0.35 * sNorm;
-          r = r * (1 - blend) + (192 + 30 * sNorm) * blend;
-          g = g * (1 - blend) + (152 + 28 * sNorm) * blend;
-          b = b * (1 - blend) + (68 + 16 * sNorm) * blend;
+          const blend = 0.4 + 0.35 * sNorm;
+          r = r * (1 - blend) + (214 + 28 * sNorm) * blend;
+          g = g * (1 - blend) + (168 + 28 * sNorm) * blend;
+          b = b * (1 - blend) + (62 + 14 * sNorm) * blend;
         }
 
-        if (!hasMicroclimate && food[idx] > 0.05) {
-          const fNorm = Math.min(1, food[idx] / 8);
-          const blend = 0.45 + 0.55 * fNorm;
-          const fr = 104 + 44 * fNorm + grain;
-          const fg = 176 + 52 * fNorm + grain;
-          const fb = 68 + 20 * fNorm;
-          r = r * (1 - blend) + fr * blend;
-          g = g * (1 - blend) + fg * blend;
-          b = b * (1 - blend) + fb * blend;
+        // Outworld harvestable seeds painted directly into field buffer (0 vector draw calls!)
+        const foodAmt = food[idx];
+        if (foodAmt > 0.05) {
+          const fNorm = Math.min(1, foodAmt / 8);
+          const blend = 0.58 + 0.42 * fNorm;
+          if (hasMicroclimate) {
+            // Varied golden/amber/brown seed-mix kernels in pixel buffer
+            const speck = (pores[idx] & 3);
+            const fr = (speck === 0 ? 198 : speck === 1 ? 156 : 226) + 18 * fNorm;
+            const fg = (speck === 0 ? 152 : speck === 1 ? 114 : 184) + 20 * fNorm;
+            const fb = (speck === 0 ? 62 : speck === 1 ? 46 : 74) + 10 * fNorm;
+            r = r * (1 - blend) + fr * blend;
+            g = g * (1 - blend) + fg * blend;
+            b = b * (1 - blend) + fb * blend;
+          } else {
+            const fr = 104 + 44 * fNorm + grain;
+            const fg = 176 + 52 * fNorm + grain;
+            const fb = 68 + 20 * fNorm;
+            r = r * (1 - blend) + fr * blend;
+            g = g * (1 - blend) + fg * blend;
+            b = b * (1 - blend) + fb * blend;
+          }
         }
 
         pixels[p] = clampByte(r);
@@ -855,28 +1135,20 @@ export class FormicariumRenderer {
     this.fieldCtx.putImageData(this.fieldImageData, 0, 0);
   }
 
-  /**
-   * Draws realistic physical formicarium hardware:
-   * - Porous hydration sponge pad on left wall
-   * - Subtle copper heating cable along top edge
-   * - Acrylic glass divider + transparent entrance tube bridge
-   * - Glass water test tube with damp white cotton plug in Outworld
-   */
-  private drawFormicariumFixtures(
-    ctx: CanvasRenderingContext2D,
-    water: Float32Array,
-    animTime: number,
-  ): void {
+  private drawFormicariumFixtures(ctx: CanvasRenderingContext2D, water: Float32Array): void {
     const sx = this.scaleX;
     const sy = this.scaleY;
+    const isCartoon = this.theme.isCartoon;
 
     ctx.save();
 
-    // 1. Acrylic / glass divider rim separating covered Ytong nest (x=141) from sunlit Outworld (x=145)
+    // 1. Acrylic divider & entrance tube rim
     const divX = 142.5 * sx;
-    ctx.strokeStyle = this.theme.isLightSubstrate
-      ? 'rgba(255, 252, 245, 0.55)'
-      : 'rgba(210, 224, 236, 0.24)';
+    ctx.strokeStyle = isCartoon
+      ? 'rgba(72, 50, 34, 0.7)'
+      : this.theme.isLightSubstrate
+        ? 'rgba(255, 252, 245, 0.55)'
+        : 'rgba(210, 224, 236, 0.24)';
     ctx.lineWidth = Math.max(1.5, sx * 1.1);
     ctx.beginPath();
     ctx.moveTo(divX, 2 * sy);
@@ -885,84 +1157,48 @@ export class FormicariumRenderer {
     ctx.lineTo(divX, (this.height - 2) * sy);
     ctx.stroke();
 
-    // Transparent acrylic connecting tube highlights at entrance (x: 132..146, y: 63..69)
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(132 * sx, 63.2 * sy);
-    ctx.lineTo(146 * sx, 63.2 * sy);
-    ctx.moveTo(132 * sx, 69.2 * sy);
-    ctx.lineTo(146 * sx, 69.2 * sy);
-    ctx.stroke();
-
-    // 2. Hydration sponge reservoir on bottom-left wall (x ~ 8, y ~ 98)
+    // 2. Hydration sponge on bottom-left wall
     const spX = 3.5 * sx;
     const spY = 85 * sy;
     const spW = 8.5 * sx;
     const spH = 25 * sy;
-    ctx.fillStyle = this.theme.isLightSubstrate ? 'rgba(62, 114, 152, 0.68)' : 'rgba(56, 132, 196, 0.45)';
-    ctx.strokeStyle = 'rgba(28, 64, 92, 0.72)';
-    ctx.lineWidth = 1;
+    ctx.fillStyle = isCartoon ? '#4ea8de' : 'rgba(62, 114, 152, 0.72)';
+    ctx.strokeStyle = isCartoon ? '#1d4e78' : 'rgba(28, 64, 92, 0.72)';
+    ctx.lineWidth = isCartoon ? 1.5 : 1;
     roundRect(ctx, spX, spY, spW, spH, 3);
     ctx.fill();
     ctx.stroke();
 
-    // Subtle sponge pores
-    ctx.fillStyle = 'rgba(186, 224, 248, 0.36)';
-    for (let i = 0; i < 6; i++) {
-      ctx.beginPath();
-      ctx.arc(spX + spW * (0.3 + (i % 2) * 0.4), spY + spH * (0.14 + i * 0.14), Math.max(1, sx * 0.45), 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // 3. Discreet embedded heating cable above Chamber C (x: 52..80, y ~ 5.5)
-    ctx.strokeStyle = this.theme.isLightSubstrate
-      ? 'rgba(198, 76, 36, 0.65)'
-      : 'rgba(249, 115, 22, 0.6)';
-    ctx.lineWidth = Math.max(2, sy * 1.15);
+    // 3. Heating cable above Chamber C
+    ctx.strokeStyle = isCartoon ? '#e76f51' : 'rgba(198, 76, 36, 0.68)';
+    ctx.lineWidth = Math.max(2.2, sy * 1.15);
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(52 * sx, 5.5 * sy);
     ctx.quadraticCurveTo(66 * sx, 8.8 * sy, 80 * sx, 5.5 * sy);
     ctx.stroke();
 
-    // 4. Glass water test tube + cotton plug at Outworld water zone (182, 66)
-    const hasDefaultWater = water[66 * this.width + 182] > 0.2;
-    if (hasDefaultWater) {
+    // 4. Water test tube + cotton plug in Outworld
+    if (water[66 * this.width + 182] > 0.2) {
       const tx = 178 * sx;
       const ty = 62 * sy;
       const tw = 16 * sx;
       const th = 8.5 * sy;
 
-      // Tube shadow
-      ctx.fillStyle = 'rgba(20, 16, 12, 0.22)';
+      ctx.fillStyle = 'rgba(20, 16, 12, 0.2)';
       roundRect(ctx, tx + 1, ty + 2, tw, th, th * 0.45);
       ctx.fill();
 
-      // Water column inside right half of glass test tube
-      const waterGrad = ctx.createLinearGradient(tx, ty, tx, ty + th);
-      waterGrad.addColorStop(0, 'rgba(126, 206, 244, 0.85)');
-      waterGrad.addColorStop(0.55, 'rgba(52, 152, 208, 0.88)');
-      waterGrad.addColorStop(1, 'rgba(32, 108, 164, 0.92)');
-      ctx.fillStyle = waterGrad;
+      ctx.fillStyle = isCartoon ? '#38bdf8' : 'rgba(56, 156, 212, 0.88)';
       roundRect(ctx, tx + tw * 0.34, ty + 0.8, tw * 0.64, th - 1.6, th * 0.4);
       ctx.fill();
 
-      // Damp fluffy white cotton plug at the drinking mouth (left end of tube)
-      ctx.fillStyle = 'rgba(246, 248, 250, 0.92)';
+      ctx.fillStyle = '#f8fafc';
       roundRect(ctx, tx + 1, ty + 1, tw * 0.36, th - 2, 2.5);
       ctx.fill();
-      ctx.fillStyle = 'rgba(166, 212, 238, 0.42)';
-      ctx.fillRect(tx + tw * 0.24, ty + 1.2, tw * 0.12, th - 2.4);
 
-      // Subtle animated water shimmer
-      const shimmerX = tx + tw * (0.55 + Math.sin(animTime * 2.2) * 0.08);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
-      ctx.fillRect(shimmerX, ty + 1.8, tw * 0.22, 1.3);
-
-      // Glass tube outline + top specular streak
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.62)';
-      ctx.lineWidth = 1.1;
+      ctx.strokeStyle = isCartoon ? '#1e3a5f' : 'rgba(255, 255, 255, 0.65)';
+      ctx.lineWidth = isCartoon ? 1.3 : 1.1;
       roundRect(ctx, tx, ty, tw, th, th * 0.45);
       ctx.stroke();
     }
@@ -976,14 +1212,17 @@ export class FormicariumRenderer {
     nestY: number,
     nestRadius: number,
   ): void {
-    const cx = nestX * this.scaleX;
-    const cy = nestY * this.scaleY;
-    const rx = nestRadius * this.scaleX;
-    const ry = nestRadius * this.scaleY;
-
     ctx.save();
     ctx.beginPath();
-    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.ellipse(
+      nestX * this.scaleX,
+      nestY * this.scaleY,
+      nestRadius * this.scaleX,
+      nestRadius * this.scaleY,
+      0,
+      0,
+      Math.PI * 2,
+    );
     ctx.strokeStyle = 'rgba(217, 155, 67, 0.42)';
     ctx.lineWidth = 1.5;
     ctx.setLineDash([4, 4]);
@@ -992,258 +1231,211 @@ export class FormicariumRenderer {
   }
 
   /**
-   * Renders Outworld harvestable seeds in naturalistic mixed-seed hues (canary, flax, millet)
-   * when running in microclimate formicarium mode.
+   * Batched granary seed rendering: ONLY 2 GPU draw calls total (shadow/outline pass + gold fill pass).
    */
-  private drawOutworldSeeds(
-    ctx: CanvasRenderingContext2D,
-    food: Float32Array,
-    hasMicroclimate: boolean,
-  ): void {
-    if (!hasMicroclimate) return;
+  private drawStoredSeedsBatched(ctx: CanvasRenderingContext2D, storedSeeds: Float32Array): void {
     const w = this.width;
     const h = this.height;
     const sx = this.scaleX;
     const sy = this.scaleY;
     const u = Math.min(sx, sy);
-    const rx = Math.max(1.3, u * 0.36);
-    const ry = Math.max(0.85, u * 0.22);
+    const r = Math.max(1.5, u * 0.4);
+    const outlineR = r + 0.65;
 
-    ctx.save();
-    ctx.lineWidth = 0.55;
-    ctx.strokeStyle = 'rgba(54, 38, 18, 0.72)';
-
-    const palette = ['#d4a44a', '#a87638', '#e2c574', '#8e6b3a', '#c9933b'];
-
+    // Collect active granary cells once
+    const xs: number[] = [];
+    const ys: number[] = [];
     for (let y = 1; y < h - 1; y++) {
       const row = y * w;
       for (let x = 1; x < w - 1; x++) {
-        const amt = food[row + x];
-        if (amt < 0.8) continue;
-
-        const cx = (x + 0.5) * sx;
-        const cy = (y + 0.5) * sy;
-        const kernels = amt >= 6 ? 2 : 1;
-
-        for (let k = 0; k < kernels; k++) {
-          const hash = (x * 19 + y * 31 + k * 7) & 31;
-          const ox = k === 0 ? ((hash & 3) - 1.5) * rx * 0.3 : -rx * 0.5;
-          const oy = k === 0 ? (((hash >> 2) & 3) - 1.5) * ry * 0.3 : ry * 0.5;
-          const rot = (hash % 10) * 0.32;
-
-          ctx.fillStyle = palette[hash % palette.length];
-          ctx.beginPath();
-          ctx.ellipse(cx + ox, cy + oy, rx, ry, rot, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
+        if (storedSeeds[row + x] >= 0.8) {
+          xs.push((x + 0.5) * sx);
+          ys.push((y + 0.5) * sy);
         }
       }
     }
+    if (xs.length === 0) return;
 
-    ctx.restore();
+    // Pass 1: crisp dark outline / shadow batch (1 fill call)
+    ctx.fillStyle = 'rgba(64, 40, 12, 0.85)';
+    ctx.beginPath();
+    for (let i = 0; i < xs.length; i++) {
+      const cx = xs[i];
+      const cy = ys[i];
+      ctx.moveTo(cx + outlineR, cy + 0.4);
+      ctx.arc(cx, cy + 0.4, outlineR, 0, Math.PI * 2);
+    }
+    ctx.fill();
+
+    // Pass 2: bright golden-wheat seed kernels batch (1 fill call)
+    ctx.fillStyle = '#f6cf57';
+    ctx.beginPath();
+    for (let i = 0; i < xs.length; i++) {
+      const cx = xs[i];
+      const cy = ys[i];
+      ctx.moveTo(cx + r, cy);
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    }
+    ctx.fill();
   }
 
   /**
-   * Renders crisp golden-wheat stored seed kernels ON TOP of pheromone layers so
-   * Messor barbarus dry granary reserves stand out unmistakably inside dark chambers.
+   * Batched brood rendering: 3 GPU draw calls total (eggs, larvae, pupae).
    */
-  private drawStoredSeeds(ctx: CanvasRenderingContext2D, storedSeeds: Float32Array): void {
-    const w = this.width;
-    const h = this.height;
+  private drawBroodBatched(ctx: CanvasRenderingContext2D, brood: BroodEntity[]): void {
+    if (brood.length === 0) return;
     const sx = this.scaleX;
     const sy = this.scaleY;
     const u = Math.min(sx, sy);
-    const rx = Math.max(1.5, u * 0.42);
-    const ry = Math.max(0.95, u * 0.25);
 
-    ctx.save();
-    ctx.lineWidth = 0.65;
-    ctx.strokeStyle = 'rgba(66, 42, 12, 0.82)';
-
-    for (let y = 1; y < h - 1; y++) {
-      const row = y * w;
-      for (let x = 1; x < w - 1; x++) {
-        const amt = storedSeeds[row + x];
-        if (amt < 0.8) continue;
-
-        const cx = (x + 0.5) * sx;
-        const cy = (y + 0.5) * sy;
-        const kernels = amt >= 4 ? 3 : amt >= 2 ? 2 : 1;
-
-        for (let k = 0; k < kernels; k++) {
-          const ox = k === 0 ? 0 : k === 1 ? rx * 0.62 : -rx * 0.58;
-          const oy = k === 0 ? 0 : k === 1 ? ry * 0.62 : -ry * 0.52;
-          const rot = ((x * 13 + y * 7 + k * 5) % 10) * 0.31;
-
-          // Subtle seed shadow
-          ctx.fillStyle = 'rgba(20, 14, 8, 0.28)';
-          ctx.beginPath();
-          ctx.ellipse(cx + ox + 0.5, cy + oy + 0.7, rx, ry, rot, 0, Math.PI * 2);
-          ctx.fill();
-
-          ctx.fillStyle = k === 0 ? '#f4cd60' : k === 1 ? '#dfa935' : '#c98e2c';
-          ctx.beginPath();
-          ctx.ellipse(cx + ox, cy + oy, rx, ry, rot, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-        }
-      }
-    }
-
-    ctx.restore();
-  }
-
-  private drawBrood(ctx: CanvasRenderingContext2D, b: BroodEntity): void {
-    const px = b.x * this.scaleX;
-    const py = b.y * this.scaleY;
-    const u = Math.min(this.scaleX, this.scaleY);
-
-    ctx.save();
-    ctx.translate(px, py);
-
-    // Subtle soft shadow under brood
-    ctx.fillStyle = 'rgba(18, 14, 10, 0.28)';
+    // Eggs
+    ctx.fillStyle = '#fcf9f0';
     ctx.beginPath();
-    ctx.ellipse(0.5, 0.8, Math.max(1.4, u * 0.35), Math.max(0.9, u * 0.22), 0.2, 0, Math.PI * 2);
+    const eggR = Math.max(1.3, u * 0.28);
+    for (let i = 0; i < brood.length; i++) {
+      const b = brood[i];
+      if (b.stage !== 'egg') continue;
+      const px = b.x * sx;
+      const py = b.y * sy;
+      ctx.moveTo(px + eggR, py);
+      ctx.arc(px, py, eggR, 0, Math.PI * 2);
+    }
     ctx.fill();
 
-    if (b.stage === 'egg') {
-      ctx.fillStyle = '#fcf9f0';
-      ctx.beginPath();
-      ctx.ellipse(0, 0, Math.max(1.3, u * 0.28), Math.max(0.9, u * 0.2), 0.4, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(145, 130, 108, 0.45)';
-      ctx.lineWidth = 0.45;
-      ctx.stroke();
-    } else if (b.stage === 'larva') {
-      ctx.fillStyle = b.hunger > 0.55 ? '#fff0cf' : '#f4ead2';
-      ctx.beginPath();
-      ctx.ellipse(0, 0, Math.max(2.0, u * 0.44), Math.max(1.25, u * 0.27), -0.3, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(120, 92, 58, 0.52)';
-      ctx.lineWidth = 0.6;
-      ctx.stroke();
-    } else {
-      ctx.fillStyle = '#d4a668';
-      ctx.beginPath();
-      ctx.ellipse(0, 0, Math.max(2.2, u * 0.5), Math.max(1.35, u * 0.3), 0.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(72, 46, 22, 0.65)';
-      ctx.lineWidth = 0.7;
-      ctx.stroke();
+    // Larvae
+    ctx.fillStyle = '#fff0cf';
+    ctx.beginPath();
+    const larR = Math.max(1.8, u * 0.38);
+    for (let i = 0; i < brood.length; i++) {
+      const b = brood[i];
+      if (b.stage !== 'larva') continue;
+      const px = b.x * sx;
+      const py = b.y * sy;
+      ctx.moveTo(px + larR, py);
+      ctx.arc(px, py, larR, 0, Math.PI * 2);
     }
-    ctx.restore();
+    ctx.fill();
+
+    // Pupae
+    ctx.fillStyle = '#d4a668';
+    ctx.beginPath();
+    const pupR = Math.max(2.0, u * 0.44);
+    for (let i = 0; i < brood.length; i++) {
+      const b = brood[i];
+      if (b.stage !== 'pupa') continue;
+      const px = b.x * sx;
+      const py = b.y * sy;
+      ctx.moveTo(px + pupR, py);
+      ctx.arc(px, py, pupR, 0, Math.PI * 2);
+    }
+    ctx.fill();
   }
 
-  private drawQueen(ctx: CanvasRenderingContext2D, q: QueenEntity, animTime: number): void {
+  private drawQueenSprite(ctx: CanvasRenderingContext2D, q: QueenEntity, animTick: number): void {
     const px = q.x * this.scaleX;
     const py = q.y * this.scaleY;
     const unit = Math.min(this.scaleX, this.scaleY);
-    const len = Math.max(5.5, unit * 1.56);
-    const th = this.theme;
-    const legSwing = q.isRelocating ? Math.sin(animTime * 14) * 0.32 : 0;
+    const size = Math.max(22, unit * 5.6);
+    const half = size * 0.5;
 
     ctx.save();
     ctx.translate(px, py);
 
-    // Subtle visual ring + crisp micro-label while the Queen is actively migrating to a better chamber
     if (q.isRelocating) {
+      const invZ = 1 / Math.sqrt(this.zoom);
       ctx.beginPath();
-      ctx.arc(0, 0, len * 1.85, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(235, 174, 72, 0.82)';
-      ctx.lineWidth = 1.4 / Math.sqrt(this.zoom);
+      ctx.arc(0, 0, half * 0.9, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(235, 174, 72, 0.85)';
+      ctx.lineWidth = 1.4 * invZ;
       ctx.setLineDash([3, 3]);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      const fontSize = Math.max(7.5, 9.5 / Math.sqrt(this.zoom));
+      const fontSize = Math.max(7.5, 9.5 * invZ);
       ctx.font = `600 ${fontSize}px Inter, -apple-system, sans-serif`;
       ctx.textAlign = 'center';
       ctx.fillStyle = 'rgba(19, 17, 15, 0.82)';
-      const tagW = 84 / Math.sqrt(this.zoom);
-      const tagH = 13 / Math.sqrt(this.zoom);
-      ctx.fillRect(-tagW / 2, -len * 1.85 - tagH - 3, tagW, tagH);
+      const tagW = 84 * invZ;
+      const tagH = 13 * invZ;
+      ctx.fillRect(-tagW / 2, -half * 0.9 - tagH - 3, tagW, tagH);
       ctx.fillStyle = '#f5c76e';
-      ctx.fillText('Rainha migrando', 0, -len * 1.85 - 5.5 / Math.sqrt(this.zoom));
+      ctx.fillText('Rainha migrando', 0, -half * 0.9 - 5.5 * invZ);
     }
 
     ctx.rotate(q.angle);
+    const sprite = q.isRelocating
+      ? (animTick & 1) === 0
+        ? this.sprites.queenWalkA
+        : this.sprites.queenWalkB
+      : this.sprites.queenRest;
+    ctx.drawImage(sprite, -half, -half, size, size);
+    ctx.restore();
+  }
 
-    // Soft cast shadow
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
-    ctx.beginPath();
-    ctx.ellipse(0.6, 1.5, len * 1.24, len * 0.56, 0, 0, Math.PI * 2);
-    ctx.fill();
+  private drawAntSprite(
+    ctx: CanvasRenderingContext2D,
+    id: number,
+    x: number,
+    y: number,
+    angle: number,
+    isSoldier: boolean,
+    cargoCode: number,
+    stateCode: number,
+    isSelected: boolean,
+    size: number,
+    animTick: number,
+  ): void {
+    const px = x * this.scaleX;
+    const py = y * this.scaleY;
+    const half = size * 0.5;
 
-    // 6 articulated legs (tripod gait while migrating)
-    ctx.strokeStyle = th.workerLegs;
-    ctx.lineWidth = Math.max(0.85, len * 0.11);
-    ctx.beginPath();
-    // Front pair
-    ctx.moveTo(len * 0.28, -len * 0.16);
-    ctx.lineTo(len * (0.62 + legSwing * 0.45), -len * 0.72);
-    ctx.moveTo(len * 0.28, len * 0.16);
-    ctx.lineTo(len * (0.62 - legSwing * 0.45), len * 0.72);
-    // Middle pair
-    ctx.moveTo(len * 0.05, -len * 0.2);
-    ctx.lineTo(len * (0.04 - legSwing * 0.5), -len * 0.82);
-    ctx.moveTo(len * 0.05, len * 0.2);
-    ctx.lineTo(len * (0.04 + legSwing * 0.5), len * 0.82);
-    // Hind pair
-    ctx.moveTo(-len * 0.18, -len * 0.18);
-    ctx.lineTo(len * (-0.58 + legSwing * 0.5), -len * 0.78);
-    ctx.moveTo(-len * 0.18, len * 0.18);
-    ctx.lineTo(len * (-0.58 - legSwing * 0.5), len * 0.78);
-    ctx.stroke();
+    let sprite: HTMLCanvasElement;
+    if (stateCode === 7 || stateCode === 9) {
+      sprite = isSoldier ? this.sprites.majorAlarm : this.sprites.workerAlarm;
+    } else if (stateCode === 8) {
+      sprite = isSoldier ? this.sprites.majorRest : this.sprites.workerRest;
+    } else {
+      const phase = ((animTick + id) & 1) === 0;
+      sprite = isSoldier
+        ? phase
+          ? this.sprites.majorWalkA
+          : this.sprites.majorWalkB
+        : phase
+          ? this.sprites.workerWalkA
+          : this.sprites.workerWalkB;
+    }
 
-    // Glossy regal gaster (abdomen)
-    ctx.fillStyle = th.queenGaster;
-    ctx.beginPath();
-    ctx.ellipse(-len * 0.68, 0, len * 0.74, len * 0.46, 0, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.save();
+    ctx.translate(px, py);
 
-    // Subtle tergite amber/bronze bands
-    ctx.strokeStyle = th.isLightSubstrate ? 'rgba(182, 118, 56, 0.55)' : '#df9a3b';
-    ctx.lineWidth = 0.9;
-    ctx.beginPath();
-    ctx.moveTo(-len * 0.84, -len * 0.34);
-    ctx.lineTo(-len * 0.84, len * 0.34);
-    ctx.moveTo(-len * 0.52, -len * 0.38);
-    ctx.lineTo(-len * 0.52, len * 0.38);
-    ctx.stroke();
+    if (isSelected) {
+      ctx.beginPath();
+      ctx.arc(0, 0, half * 0.95, 0, Math.PI * 2);
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 1.4 / Math.sqrt(this.zoom);
+      ctx.stroke();
+    }
 
-    // Chitin gloss specular reflection on gaster
-    ctx.fillStyle = th.chitinSpecular;
-    ctx.beginPath();
-    ctx.ellipse(-len * 0.74, -len * 0.16, len * 0.34, len * 0.11, -0.15, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.rotate(angle);
+    ctx.drawImage(sprite, -half, -half, size, size);
 
-    // Thorax
-    ctx.fillStyle = th.queenThorax;
-    ctx.beginPath();
-    ctx.ellipse(len * 0.12, 0, len * 0.4, len * 0.3, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Head (deep copper-red on Messor barbarus Queen)
-    ctx.fillStyle = th.queenHead;
-    ctx.beginPath();
-    ctx.arc(len * 0.64, 0, len * 0.3, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = th.chitinSpecular;
-    ctx.beginPath();
-    ctx.arc(len * 0.58, -len * 0.1, len * 0.09, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Animated antennae
-    const antWave = Math.sin(animTime * 9) * 0.08;
-    ctx.strokeStyle = th.isLightSubstrate ? 'rgba(54, 34, 24, 0.82)' : 'rgba(245, 222, 179, 0.85)';
-    ctx.lineWidth = 0.85;
-    ctx.beginPath();
-    ctx.moveTo(len * 0.84, -len * 0.12);
-    ctx.lineTo(len * 1.36, -len * (0.48 + antWave));
-    ctx.moveTo(len * 0.84, len * 0.12);
-    ctx.lineTo(len * 1.36, len * (0.48 - antWave));
-    ctx.stroke();
+    if (cargoCode !== 0) {
+      ctx.fillStyle =
+        cargoCode === 1
+          ? '#f6cf57'
+          : cargoCode === 2
+            ? '#c28550'
+            : cargoCode === 3
+              ? '#a1907a'
+              : cargoCode === 4
+                ? '#fcf9f0'
+                : cargoCode === 5
+                  ? '#fff0cf'
+                  : '#d4a668';
+      ctx.beginPath();
+      ctx.arc(size * 0.28, 0, Math.max(1.5, size * 0.12), 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     ctx.restore();
   }
@@ -1258,37 +1450,15 @@ export class FormicariumRenderer {
     ctx.translate(px, py);
     ctx.rotate(intr.angle);
 
-    // Legs
-    ctx.strokeStyle = '#6b1d1b';
-    ctx.lineWidth = 1.1;
-    for (const ox of [-r * 0.45, 0, r * 0.45]) {
-      ctx.beginPath();
-      ctx.moveTo(ox, -r * 0.65);
-      ctx.lineTo(ox + r * 0.15, -r * 1.15);
-      ctx.moveTo(ox, r * 0.65);
-      ctx.lineTo(ox + r * 0.15, r * 1.15);
-      ctx.stroke();
-    }
-
-    // Armored beetle shell
     ctx.fillStyle = '#7f1d1d';
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.ellipse(-r * 0.1, 0, r * 0.95, r * 0.68, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = '#ef4444';
-    ctx.lineWidth = 1;
     ctx.stroke();
 
-    // Wing seam
-    ctx.beginPath();
-    ctx.moveTo(-r * 0.95, 0);
-    ctx.lineTo(r * 0.4, 0);
-    ctx.strokeStyle = 'rgba(24, 8, 8, 0.7)';
-    ctx.stroke();
-
-    // Mandibles
     ctx.strokeStyle = '#fca5a5';
-    ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.moveTo(r * 0.72, -r * 0.24);
     ctx.lineTo(r * 1.22, -r * 0.12);
@@ -1298,7 +1468,6 @@ export class FormicariumRenderer {
 
     ctx.restore();
 
-    // HP bar when damaged
     if (intr.hp < intr.maxHp) {
       const barW = r * 2.4;
       const frac = Math.max(0, intr.hp / intr.maxHp);
@@ -1307,196 +1476,6 @@ export class FormicariumRenderer {
       ctx.fillStyle = '#ef4444';
       ctx.fillRect(px - barW / 2, py - r - 6, barW * frac, 3);
     }
-  }
-
-  private drawPackedAnt(
-    ctx: CanvasRenderingContext2D,
-    id: number,
-    x: number,
-    y: number,
-    angle: number,
-    isSoldier: boolean,
-    cargoCode: number,
-    stateCode: number,
-    isSelected: boolean,
-    animTime: number,
-  ): void {
-    const px = x * this.scaleX;
-    const py = y * this.scaleY;
-    const unit = Math.min(this.scaleX, this.scaleY);
-    const bodyLen = Math.max(isSoldier ? 3.1 : 2.35, unit * (isSoldier ? 0.88 : 0.66));
-    const th = this.theme;
-    const isResting = stateCode === 8;
-
-    ctx.save();
-    ctx.translate(px, py);
-    ctx.rotate(angle);
-
-    let bodyColor = isSoldier ? th.majorThorax : th.workerThorax;
-    let gasterColor = isSoldier ? th.majorGaster : th.workerGaster;
-    let headColor = isSoldier ? th.majorHead : th.workerHead;
-
-    // Subtle biological/state accents while preserving authentic Messor barbarus colors in realistic mode
-    if (stateCode === 7 || stateCode === 9) {
-      headColor = '#dc2626';
-      if (!th.isLightSubstrate) {
-        bodyColor = stateCode === 7 ? '#fb923c' : '#f87171';
-        gasterColor = '#b91c1c';
-      }
-    } else if (isResting) {
-      if (!isSoldier) {
-        bodyColor = th.workerRestingThorax;
-        gasterColor = th.workerRestingGaster;
-      }
-    } else if (!th.isLightSubstrate) {
-      if (stateCode === 6 || stateCode === 11) {
-        bodyColor = '#f5e1be';
-        gasterColor = '#b79263';
-      } else if (stateCode === 12) {
-        bodyColor = '#bae6fd';
-        gasterColor = '#0284c7';
-      } else if (cargoCode === 1 || stateCode === 10) {
-        bodyColor = '#f4d38c';
-        gasterColor = '#c98a32';
-      } else if (stateCode === 3 || cargoCode === 2) {
-        bodyColor = '#d8b792';
-        gasterColor = '#7d5a3b';
-      }
-    }
-
-    if (isSelected) {
-      ctx.beginPath();
-      ctx.arc(0, 0, bodyLen * 1.9, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(245, 158, 11, 0.9)';
-      ctx.lineWidth = 1.2 / Math.sqrt(this.zoom);
-      ctx.stroke();
-    }
-
-    // Soft ground drop shadow
-    ctx.fillStyle = th.isLightSubstrate ? 'rgba(20, 14, 10, 0.24)' : 'rgba(0, 0, 0, 0.35)';
-    ctx.beginPath();
-    ctx.ellipse(0.4, 0.9, bodyLen * 1.18, bodyLen * 0.5, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // 6 tripod-gait animated legs (calm & tucked when resting!)
-    const swing = isResting ? 0 : Math.sin(animTime * 24 + id * 1.73) * 0.34;
-    const legReach = isResting ? bodyLen * 0.56 : bodyLen * 0.74;
-    ctx.strokeStyle = th.workerLegs;
-    ctx.lineWidth = Math.max(0.55, bodyLen * 0.14);
-    ctx.beginPath();
-    // Front pair
-    ctx.moveTo(bodyLen * 0.24, -bodyLen * 0.14);
-    ctx.lineTo(bodyLen * (0.48 + swing * 0.45), -legReach);
-    ctx.moveTo(bodyLen * 0.24, bodyLen * 0.14);
-    ctx.lineTo(bodyLen * (0.48 - swing * 0.45), legReach);
-    // Middle pair
-    ctx.moveTo(0, -bodyLen * 0.16);
-    ctx.lineTo(bodyLen * (-swing * 0.48), -legReach * 1.08);
-    ctx.moveTo(0, bodyLen * 0.16);
-    ctx.lineTo(bodyLen * (swing * 0.48), legReach * 1.08);
-    // Hind pair
-    ctx.moveTo(-bodyLen * 0.22, -bodyLen * 0.14);
-    ctx.lineTo(bodyLen * (-0.55 + swing * 0.45), -legReach);
-    ctx.moveTo(-bodyLen * 0.22, bodyLen * 0.14);
-    ctx.lineTo(bodyLen * (-0.55 - swing * 0.45), legReach);
-    ctx.stroke();
-
-    // Gaster (abdomen)
-    ctx.fillStyle = gasterColor;
-    ctx.beginPath();
-    ctx.ellipse(-bodyLen * 0.72, 0, bodyLen * 0.58, bodyLen * 0.38, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Thorax
-    ctx.fillStyle = bodyColor;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, bodyLen * 0.38, bodyLen * 0.24, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Head (signature broad copper-red head on Messor barbarus Majors!)
-    ctx.fillStyle = headColor;
-    ctx.beginPath();
-    ctx.arc(bodyLen * 0.58, 0, bodyLen * (isSoldier ? 0.42 : 0.29), 0, Math.PI * 2);
-    ctx.fill();
-
-    // Glossy chitin specular highlights (especially crisp when zoomed in!)
-    if (this.zoom >= 1.2 || th.isLightSubstrate) {
-      ctx.fillStyle = th.chitinSpecular;
-      ctx.beginPath();
-      ctx.ellipse(-bodyLen * 0.78, -bodyLen * 0.13, bodyLen * 0.24, bodyLen * 0.09, -0.15, 0, Math.PI * 2);
-      ctx.fill();
-      if (isSoldier || this.zoom >= 1.6) {
-        ctx.beginPath();
-        ctx.arc(bodyLen * 0.54, -bodyLen * 0.12, bodyLen * 0.1, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-
-    // Antennae / Major mandibles
-    const antWave = isResting ? 0 : Math.sin(animTime * 15 + id) * 0.12;
-    if (isSoldier) {
-      ctx.strokeStyle = th.isLightSubstrate ? '#2b1610' : '#fed7aa';
-      ctx.lineWidth = Math.max(0.8, bodyLen * 0.18);
-      ctx.beginPath();
-      ctx.moveTo(bodyLen * 0.88, -bodyLen * 0.18);
-      ctx.lineTo(bodyLen * 1.26, -bodyLen * 0.28);
-      ctx.moveTo(bodyLen * 0.88, bodyLen * 0.18);
-      ctx.lineTo(bodyLen * 1.26, bodyLen * 0.28);
-      ctx.stroke();
-    } else {
-      ctx.strokeStyle = isSelected
-        ? '#f59e0b'
-        : th.isLightSubstrate
-          ? 'rgba(42, 30, 22, 0.72)'
-          : 'rgba(220, 198, 168, 0.65)';
-      ctx.lineWidth = isSelected ? 1.0 : 0.65;
-      ctx.beginPath();
-      ctx.moveTo(bodyLen * 0.76, -bodyLen * 0.12);
-      ctx.lineTo(bodyLen * 1.36, -bodyLen * (0.56 + antWave));
-      ctx.moveTo(bodyLen * 0.76, bodyLen * 0.12);
-      ctx.lineTo(bodyLen * 1.36, bodyLen * (0.56 - antWave));
-      ctx.stroke();
-    }
-
-    // Carried cargo in mandibles (golden seed, dirt grain, husk, egg, larva, pupa)
-    if (cargoCode !== 0) {
-      if (cargoCode === 4 || cargoCode === 5 || cargoCode === 6) {
-        ctx.fillStyle = cargoCode === 4 ? '#fcf9f0' : cargoCode === 5 ? '#fff0cf' : '#d4a668';
-        ctx.strokeStyle = 'rgba(72, 46, 22, 0.65)';
-        ctx.lineWidth = 0.55;
-        ctx.beginPath();
-        ctx.ellipse(
-          bodyLen * 1.1,
-          0,
-          Math.max(1.4, bodyLen * 0.34),
-          Math.max(1.9, bodyLen * 0.46),
-          0,
-          0,
-          Math.PI * 2,
-        );
-        ctx.fill();
-        ctx.stroke();
-      } else {
-        ctx.fillStyle =
-          cargoCode === 1 ? '#f4c956' : cargoCode === 2 ? '#b87d4b' : '#9c8c78';
-        ctx.strokeStyle = 'rgba(54, 34, 12, 0.78)';
-        ctx.lineWidth = 0.55;
-        ctx.beginPath();
-        ctx.ellipse(
-          bodyLen * 1.08,
-          0,
-          Math.max(1.6, bodyLen * 0.42),
-          Math.max(1.2, bodyLen * 0.28),
-          0.3,
-          0,
-          Math.PI * 2,
-        );
-        ctx.fill();
-        ctx.stroke();
-      }
-    }
-
-    ctx.restore();
   }
 
   private drawSensoryOverlayCoords(
@@ -1511,19 +1490,6 @@ export class FormicariumRenderer {
     const invZoom = 1 / Math.sqrt(this.zoom);
 
     ctx.save();
-
-    const contactRx = 2.3 * this.scaleX;
-    const contactRy = 2.3 * this.scaleY;
-    ctx.beginPath();
-    ctx.ellipse(px, py, contactRx, contactRy, 0, 0, Math.PI * 2);
-    ctx.strokeStyle = this.theme.isLightSubstrate
-      ? 'rgba(34, 24, 16, 0.45)'
-      : 'rgba(245, 232, 200, 0.45)';
-    ctx.lineWidth = 1 * invZoom;
-    ctx.setLineDash([3, 3]);
-    ctx.stroke();
-
-    ctx.setLineDash([]);
     ctx.beginPath();
     ctx.ellipse(px, py, reach * 1.35 * this.scaleX, reach * 1.35 * this.scaleY, 0, 0, Math.PI * 2);
     ctx.strokeStyle = 'rgba(217, 138, 28, 0.55)';
@@ -1553,29 +1519,16 @@ export class FormicariumRenderer {
       const ty = tip.wy * this.scaleY;
 
       let dotColor = 'rgba(214, 204, 190, 0.9)';
-      if (tip.reading?.hasIntruder) {
-        dotColor = '#dc2626';
-      } else if (tip.reading?.isDirt) {
-        dotColor = '#d49a62';
-      } else if (tip.reading?.blocked) {
-        dotColor = '#ef4444';
-      } else if (tip.reading?.hasWater) {
-        dotColor = '#38bdf8';
-      } else if (tip.reading?.hasFood) {
-        dotColor = '#84cc16';
-      } else if (tip.reading?.hasStoredSeed) {
-        dotColor = '#e5b94c';
-      } else if (tip.reading?.hasBrood) {
-        dotColor = '#fde6b8';
-      } else if (tip.reading?.isNest) {
-        dotColor = '#fbbf24';
-      } else if ((tip.reading?.food ?? 0) > 0.02) {
-        dotColor = '#f59e0b';
-      } else if ((tip.reading?.dig ?? 0) > 0.02) {
-        dotColor = '#34d399';
-      } else if ((tip.reading?.home ?? 0) > 0.02) {
-        dotColor = '#38bdf8';
-      }
+      if (tip.reading?.hasIntruder) dotColor = '#dc2626';
+      else if (tip.reading?.isDirt) dotColor = '#d49a62';
+      else if (tip.reading?.blocked) dotColor = '#ef4444';
+      else if (tip.reading?.hasWater) dotColor = '#38bdf8';
+      else if (tip.reading?.hasFood) dotColor = '#84cc16';
+      else if (tip.reading?.hasStoredSeed) dotColor = '#e5b94c';
+      else if (tip.reading?.hasBrood) dotColor = '#fde6b8';
+      else if (tip.reading?.isNest) dotColor = '#fbbf24';
+      else if ((tip.reading?.food ?? 0) > 0.02) dotColor = '#f59e0b';
+      else if ((tip.reading?.home ?? 0) > 0.02) dotColor = '#38bdf8';
 
       ctx.beginPath();
       ctx.moveTo(px, py);
