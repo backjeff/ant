@@ -171,6 +171,24 @@ export class EnvironmentGrid {
     return count;
   }
 
+  /**
+   * Measures local tactile clearance around (x, y) at antenna/body span (~4.2 cells)
+   * across 8 compass directions. Narrow corridors score <= 5; spacious chambers score 7..8.
+   */
+  countChamberSpace(x: number, y: number, radius = 4.2): number {
+    const d = radius * 0.7071;
+    let open = 0;
+    if (!this.isSolid(x + radius, y)) open++;
+    if (!this.isSolid(x - radius, y)) open++;
+    if (!this.isSolid(x, y + radius)) open++;
+    if (!this.isSolid(x, y - radius)) open++;
+    if (!this.isSolid(x + d, y + d)) open++;
+    if (!this.isSolid(x - d, y + d)) open++;
+    if (!this.isSolid(x + d, y - d)) open++;
+    if (!this.isSolid(x - d, y - d)) open++;
+    return open;
+  }
+
   sampleHumidity(x: number, y: number): number {
     const gx = Math.floor(x);
     const gy = Math.floor(y);
@@ -232,13 +250,47 @@ export class EnvironmentGrid {
   storeSeedAt(x: number, y: number): boolean {
     const gx = Math.floor(x);
     const gy = Math.floor(y);
-    if (gx < 1 || gy < 1 || gx >= this.width - 1 || gy >= this.height - 1) return false;
-    const idx = gy * this.width + gx;
-    if (this.terrain[idx] === Terrain.Floor || this.terrain[idx] === Terrain.Nest) {
-      this.storedSeeds[idx] = Math.min(14, this.storedSeeds[idx] + 1);
-      return true;
+    if (gx < 2 || gy < 2 || gx >= this.width - 2 || gy >= this.height - 2) return false;
+    const w = this.width;
+    const baseIdx = gy * w + gx;
+    if (this.terrain[baseIdx] !== Terrain.Floor && this.terrain[baseIdx] !== Terrain.Nest) {
+      return false;
     }
-    return false;
+
+    // Granular pile spreading: once a cell holds 2 seeds, roll newly dropped seeds
+    // onto the lowest adjacent dry open chamber cell so rich visible seed mounds form.
+    let targetIdx = baseIdx;
+    if (this.storedSeeds[baseIdx] >= 2) {
+      let bestVal = this.storedSeeds[baseIdx];
+      const offsets: Array<[number, number]> = [
+        [-1, 0],
+        [1, 0],
+        [0, -1],
+        [0, 1],
+        [-1, -1],
+        [1, -1],
+        [-1, 1],
+        [1, 1],
+      ];
+      for (let i = 0; i < offsets.length; i++) {
+        const nx = gx + offsets[i][0];
+        const ny = gy + offsets[i][1];
+        const nIdx = ny * w + nx;
+        if (
+          this.terrain[nIdx] === Terrain.Floor &&
+          this.humidity[nIdx] < 0.46 &&
+          this.light[nIdx] < 0.14 &&
+          this.storedSeeds[nIdx] < bestVal &&
+          this.countChamberSpace(nx + 0.5, ny + 0.5, 4.2) >= 7
+        ) {
+          bestVal = this.storedSeeds[nIdx];
+          targetIdx = nIdx;
+        }
+      }
+    }
+
+    this.storedSeeds[targetIdx] = Math.min(14, this.storedSeeds[targetIdx] + 1);
+    return true;
   }
 
   takeStoredSeedAt(x: number, y: number): boolean {

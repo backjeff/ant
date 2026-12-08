@@ -84,6 +84,8 @@ export interface UnderfootReading {
   readonly isNest: boolean;
   /** Tactile openness of immediate 4-connected neighborhood (0..4) */
   readonly openNeighbors: number;
+  /** Local tactile clearance at ~4-cell antenna span (0..8): low in corridors, high inside chambers */
+  readonly chamberSpace: number;
 }
 
 /**

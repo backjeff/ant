@@ -141,6 +141,8 @@ export class FormicariumRenderer {
       this.drawNestRimCoords(ctx, snap.nestX, snap.nestY, snap.nestRadius);
     }
 
+    this.drawStoredSeeds(ctx, snap.storedSeeds);
+
     for (let i = 0; i < snap.brood.length; i++) {
       this.drawBrood(ctx, snap.brood[i]);
     }
@@ -223,6 +225,8 @@ export class FormicariumRenderer {
     if (!g.hasMicroclimate) {
       this.drawNestRimCoords(ctx, world.nestX, world.nestY, world.nestRadius);
     }
+
+    this.drawStoredSeeds(ctx, g.storedSeeds);
 
     for (let i = 0; i < world.brood.length; i++) {
       this.drawBrood(ctx, world.brood[i]);
@@ -553,6 +557,50 @@ export class FormicariumRenderer {
     ctx.lineWidth = 1.5;
     ctx.setLineDash([4, 4]);
     ctx.stroke();
+    ctx.restore();
+  }
+
+  /**
+   * Renders crisp golden-wheat stored seed kernels ON TOP of pheromone layers so
+   * Messor barbarus dry granary reserves stand out unmistakably inside dark chambers.
+   */
+  private drawStoredSeeds(ctx: CanvasRenderingContext2D, storedSeeds: Float32Array): void {
+    const w = this.width;
+    const h = this.height;
+    const sx = this.scaleX;
+    const sy = this.scaleY;
+    const u = Math.min(sx, sy);
+    const rx = Math.max(1.5, u * 0.42);
+    const ry = Math.max(1.0, u * 0.26);
+
+    ctx.save();
+    ctx.lineWidth = 0.65;
+    ctx.strokeStyle = 'rgba(72, 48, 14, 0.85)';
+
+    for (let y = 1; y < h - 1; y++) {
+      const row = y * w;
+      for (let x = 1; x < w - 1; x++) {
+        const amt = storedSeeds[row + x];
+        if (amt < 0.8) continue;
+
+        const cx = (x + 0.5) * sx;
+        const cy = (y + 0.5) * sy;
+        const kernels = amt >= 4 ? 3 : amt >= 2 ? 2 : 1;
+
+        for (let k = 0; k < kernels; k++) {
+          const ox = k === 0 ? 0 : k === 1 ? rx * 0.65 : -rx * 0.6;
+          const oy = k === 0 ? 0 : k === 1 ? ry * 0.65 : -ry * 0.55;
+          const rot = ((x * 13 + y * 7 + k * 5) % 10) * 0.31;
+
+          ctx.fillStyle = k === 0 ? '#f6d167' : '#e4b23c';
+          ctx.beginPath();
+          ctx.ellipse(cx + ox, cy + oy, rx, ry, rot, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+    }
+
     ctx.restore();
   }
 

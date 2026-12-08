@@ -365,8 +365,9 @@ export class AntColonyWorld {
       }
     }
     for (let y = 63; y <= 69; y++) {
-      for (let x = 141; x <= 144; x++) {
-        this.grid.lightSource[y * w + x] = 0.55;
+      for (let x = 132; x <= 144; x++) {
+        const frac = (x - 131) / 14;
+        this.grid.lightSource[y * w + x] = 0.24 + frac * 0.48;
       }
     }
 
@@ -690,9 +691,9 @@ export class AntColonyWorld {
         hasMicro &&
         ant.cargo === 'none' &&
         ant.caste === 'worker' &&
-        this.colonyFood < 22 &&
+        this.colonyFood < 14 &&
         this.grid.getStoredSeedAt(ant.x, ant.y) >= 1 &&
-        this.rng.next() < 0.045
+        this.rng.next() < 0.022
       ) {
         if (this.grid.takeStoredSeedAt(ant.x, ant.y)) {
           this.colonyFood += 2;
@@ -1140,6 +1141,7 @@ export class AntColonyWorld {
       hasMisplacedBrood: this.hasMisplacedBroodNear(ant.x, ant.y, 2.5),
       isNest: this.grid.isNest(ant.x, ant.y),
       openNeighbors: this.grid.countOpenNeighbors(ant.x, ant.y),
+      chamberSpace: this.grid.countChamberSpace(ant.x, ant.y, 4.2),
     };
 
     const contact = neighbor

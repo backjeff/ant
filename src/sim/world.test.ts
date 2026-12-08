@@ -109,9 +109,22 @@ describe('AntColonyWorld biological simulation (v0.7)', () => {
     expect(telemetry.queenLight).toBeLessThan(0.30);
     expect(telemetry.queenHumidity).toBeGreaterThan(startQueenHum + 0.12);
     expect(telemetry.queenHumidity).toBeGreaterThan(0.50);
-    // Workers foraged seeds from the bright Outworld and stored them inside dark dry granary chambers
+    // Workers foraged seeds from the bright Outworld and stored them inside dark dry interior chambers (never jammed in the doorway!)
     expect(telemetry.foodRemaining).toBeLessThan(initialFood);
-    expect(telemetry.storedSeeds).toBeGreaterThan(5);
+    expect(telemetry.storedSeeds).toBeGreaterThan(15);
+    let seedXSum = 0;
+    let seedWeight = 0;
+    for (let y = 0; y < world.grid.height; y++) {
+      for (let x = 0; x < world.grid.width; x++) {
+        const s = world.grid.storedSeeds[y * world.grid.width + x];
+        if (s >= 1) {
+          seedXSum += x * s;
+          seedWeight += s;
+        }
+      }
+    }
+    expect(seedWeight).toBeGreaterThan(10);
+    expect(seedXSum / seedWeight).toBeLessThan(130);
     // Nurses actively relocated brood along local microclimate gradients
     expect(telemetry.broodMoved).toBeGreaterThan(0);
   });

@@ -320,21 +320,25 @@ export class BiologicalBrain implements AntBrain {
       }
 
       // Messor barbarus granary rule:
-      // Store dry seeds inside DARK (light < 0.32), DRY (humidity < 0.44), sheltered chambers!
+      // Store dry seeds ONLY inside SPACIOUS (chamberSpace >= 7), DEEPLY DARK (light < 0.12,
+      // antennae < 0.18 — never in the lit entrance tube!), DRY (humidity < 0.44) chambers!
       // Stigmergy: strongly prefer dropping right onto an existing dry seed pile (`hasStoredSeed`).
+      const maxAntLight = Math.max(left.light, center.light, right.light);
       const isDarkDryChamber =
-        underfoot.light < 0.22 &&
+        underfoot.light < 0.11 &&
+        maxAntLight < 0.16 &&
         underfoot.humidity < 0.44 &&
         underfoot.openNeighbors === 4 &&
+        underfoot.chamberSpace === 8 &&
         !underfoot.hasDebris;
 
       const onExistingGranary = isDarkDryChamber && underfoot.hasStoredSeed;
       const startNewGranary =
         isDarkDryChamber &&
-        underfoot.home > 0.03 &&
+        underfoot.home > 0.04 &&
         underfoot.home < 0.72 &&
-        internal.stepsSinceFood > 16 &&
-        randomB < 0.28;
+        internal.stepsSinceFood > 32 &&
+        randomB < 0.16;
 
       if (onExistingGranary || startNewGranary) {
         return idleAction({
