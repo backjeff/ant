@@ -22,7 +22,7 @@
           <div>
             <h1 class="brand-title">Formicarium</h1>
             <p class="brand-sub">
-              <strong id="active-brain-label" class="accent-amber">Messor barbarus v0.7</strong>
+              <strong id="active-brain-label" class="accent-amber">Messor barbarus v0.8</strong>
               · <span id="perf-badge" class="mono">Worker · 60 FPS</span>
             </p>
           </div>
@@ -104,6 +104,11 @@
             </div>
 
             <div class="preset-group">
+              <label for="style-select" class="sr-only">Estilo gráfico</label>
+              <select id="style-select" class="select-input" title="Estilo visual do formicário">
+                <option value="realistic_ytong" selected>Estilo: Realista (Ytong)</option>
+                <option value="telemetry_dark">Estilo: Telemetria Escura</option>
+              </select>
               <label for="preset-select" class="sr-only">Cenário</label>
               <select id="preset-select" class="select-input">
                 <option value="messor_formicarium" selected>Formicário Labirinto (Messor barbarus)</option>
@@ -117,6 +122,16 @@
 
           <div class="canvas-frame">
             <canvas id="colony-canvas" aria-label="Simulação interativa do formigueiro"></canvas>
+            <div class="canvas-hud" role="group" aria-label="Controles de câmera e visualização">
+              <button id="btn-view-clean" class="hud-btn active" type="button" title="Alternar entre visão realista limpa (Olho Nu) e camadas de feromônios/microclima">
+                Olho Nu
+              </button>
+              <div class="hud-zoom-group">
+                <button id="btn-zoom-out" class="hud-btn" type="button" aria-label="Diminuir zoom">−</button>
+                <button id="btn-zoom-reset" class="hud-btn mono" type="button" title="Resetar zoom">1×</button>
+                <button id="btn-zoom-in" class="hud-btn" type="button" aria-label="Aumentar zoom">+</button>
+              </div>
+            </div>
             <div class="canvas-legend" aria-hidden="true">
               <span><i class="swatch swatch-seed-stored"></i>Celeiro Seco</span>
               <span><i class="swatch swatch-water"></i>Água</span>
@@ -160,11 +175,11 @@
               </div>
               <div class="toggle-list">
                 <label class="toggle-row">
-                  <input id="layer-humidity" type="checkbox" checked />
+                  <input id="layer-humidity" type="checkbox" />
                   <span>Mapa de Umidade (% UR)</span>
                 </label>
                 <label class="toggle-row">
-                  <input id="layer-temperature" type="checkbox" checked />
+                  <input id="layer-temperature" type="checkbox" />
                   <span>Mapa Térmico (°C)</span>
                 </label>
                 <label class="toggle-row">
@@ -172,15 +187,15 @@
                   <span>Mapa de Luz (Outworld)</span>
                 </label>
                 <label class="toggle-row">
-                  <input id="layer-home" type="checkbox" checked />
+                  <input id="layer-home" type="checkbox" />
                   <span>Trilha de Casa (HOME)</span>
                 </label>
                 <label class="toggle-row">
-                  <input id="layer-food" type="checkbox" checked />
+                  <input id="layer-food" type="checkbox" />
                   <span>Trilha de Comida (FOOD)</span>
                 </label>
                 <label class="toggle-row">
-                  <input id="layer-dig" type="checkbox" checked />
+                  <input id="layer-dig" type="checkbox" />
                   <span>Escavação (DIG)</span>
                 </label>
                 <label class="toggle-row">

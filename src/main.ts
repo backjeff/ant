@@ -4,6 +4,7 @@ import {
   type BrushPreview,
   type RenderLayers,
 } from './render/canvasRenderer.ts';
+import type { VisualStyleId } from './render/themes.ts';
 import { NeuralBrain, type NeuralGenomeJSON } from './sim/brain/neuralBrain.ts';
 import type { EvoWorkerRequest, EvoWorkerResponse } from './sim/evolution/evoWorker.ts';
 import type {
@@ -53,7 +54,13 @@ const btnInstallPwa = requireEl<HTMLButtonElement>('btn-install-pwa');
 const btnPlayPause = requireEl<HTMLButtonElement>('btn-play-pause');
 const btnReset = requireEl<HTMLButtonElement>('btn-reset');
 const btnRandomAnt = requireEl<HTMLButtonElement>('btn-random-ant');
+const styleSelect = requireEl<HTMLSelectElement>('style-select');
 const presetSelect = requireEl<HTMLSelectElement>('preset-select');
+
+const btnViewClean = requireEl<HTMLButtonElement>('btn-view-clean');
+const btnZoomOut = requireEl<HTMLButtonElement>('btn-zoom-out');
+const btnZoomReset = requireEl<HTMLButtonElement>('btn-zoom-reset');
+const btnZoomIn = requireEl<HTMLButtonElement>('btn-zoom-in');
 
 const layerHumidity = requireEl<HTMLInputElement>('layer-humidity');
 const layerTemperature = requireEl<HTMLInputElement>('layer-temperature');
@@ -98,15 +105,27 @@ const btnImportGenome = requireEl<HTMLButtonElement>('btn-import-genome');
 const inputImportGenome = requireEl<HTMLInputElement>('input-import-genome');
 const evoIoFeedback = requireEl<HTMLElement>('evo-io-feedback');
 
+const savedStyle = (() => {
+  try {
+    const raw = localStorage.getItem('formicarium_style');
+    if (raw === 'realistic_ytong' || raw === 'telemetry_dark') return raw as VisualStyleId;
+  } catch {
+    // Ignore storage restrictions
+  }
+  return 'realistic_ytong' as VisualStyleId;
+})();
+
+styleSelect.value = savedStyle;
+
 const renderer = new FormicariumRenderer(
   canvas,
   DEFAULT_WORLD_CONFIG.width,
   DEFAULT_WORLD_CONFIG.height,
+  savedStyle,
 );
 
 let isRunning = true;
 let activeTool: ToolId = 'inspect';
-let isPointerDown = false;
 let hoverBrush: BrushPreview | null = null;
 let latestSnapshot: WorldSnapshot | null = null;
 let frameInFlight = false;
@@ -122,17 +141,41 @@ let latestChampionGenome: NeuralGenomeJSON | null = null;
 const fitnessHistory: FitnessPoint[] = [];
 let evoRunning = false;
 
+// Clean Natural View by default in Realistic Ytong mode; 1 tap switches to full Sensors overlay
+let isCleanView = savedStyle === 'realistic_ytong';
+
 const layers: RenderLayers = {
-  showHomePheromone: true,
-  showFoodPheromone: true,
-  showDigPheromone: true,
-  showBroodPheromone: true,
+  showHomePheromone: !isCleanView,
+  showFoodPheromone: !isCleanView,
+  showDigPheromone: !isCleanView,
+  showBroodPheromone: !isCleanView,
   showAlarmPheromone: true,
-  showHumidity: true,
-  showTemperature: true,
+  showHumidity: !isCleanView,
+  showTemperature: !isCleanView,
   showLight: false,
   showAntSensors: true,
 };
+
+function syncLayerCheckboxes(): void {
+  layerHumidity.checked = layers.showHumidity;
+  layerTemperature.checked = layers.showTemperature;
+  layerLight.checked = layers.showLight;
+  layerHome.checked = layers.showHomePheromone;
+  layerFood.checked = layers.showFoodPheromone;
+  layerDig.checked = layers.showDigPheromone;
+  layerBrood.checked = layers.showBroodPheromone;
+  layerAlarm.checked = layers.showAlarmPheromone;
+  layerSensors.checked = layers.showAntSensors;
+  btnViewClean.textContent = isCleanView ? 'Olho Nu' : 'Sensores';
+  btnViewClean.classList.toggle('active', isCleanView);
+}
+
+syncLayerCheckboxes();
+
+function updateZoomBadge(): void {
+  const z = renderer.getCamera().zoom;
+  btnZoomReset.textContent = `${z.toFixed(z >= 1.95 ? 0 : 1).replace('.0', '')}×`;
+}
 
 // Thread 2: Dedicated Simulation Web Worker (keeps UI thread at 60 FPS up to 25x!)
 const simWorker = new Worker(new URL('./sim/simWorker.ts', import.meta.url), {
@@ -202,7 +245,7 @@ function activateBrain(mode: 'bio' | 'neural', genome?: NeuralGenomeJSON): void 
     postSim({ type: 'setBrain', mode: 'bio' });
     btnBrainBio.classList.add('active');
     btnBrainNeural.classList.remove('active');
-    activeBrainLabel.textContent = 'Messor barbarus v0.7';
+    activeBrainLabel.textContent = 'Messor barbarus v0.8';
   } else {
     postSim({ type: 'setBrain', mode: 'neural', genome });
     btnBrainNeural.classList.add('active');
@@ -274,6 +317,52 @@ function syncTelemetryUI(snap: WorldSnapshot): void {
 
   renderAntInspector(inspectorBody, snap.selectedAnt);
 }
+
+// Style switcher & Natural/Sensors quick view
+styleSelect.addEventListener('change', () => {
+  const nextStyle = styleSelect.value as VisualStyleId;
+  renderer.setStyle(nextStyle);
+  try {
+    localStorage.setItem('formicarium_style', nextStyle);
+  } catch {
+    // Ignore storage restrictions
+  }
+  // Automatically show sensor layers when switching to Dark Telemetry, clean view for Realistic
+  isCleanView = nextStyle === 'realistic_ytong';
+  layers.showHumidity = !isCleanView;
+  layers.showTemperature = !isCleanView;
+  layers.showHomePheromone = !isCleanView;
+  layers.showFoodPheromone = !isCleanView;
+  layers.showDigPheromone = !isCleanView;
+  layers.showBroodPheromone = !isCleanView;
+  syncLayerCheckboxes();
+});
+
+btnViewClean.addEventListener('click', () => {
+  isCleanView = !isCleanView;
+  layers.showHumidity = !isCleanView;
+  layers.showTemperature = !isCleanView;
+  layers.showHomePheromone = !isCleanView;
+  layers.showFoodPheromone = !isCleanView;
+  layers.showDigPheromone = !isCleanView;
+  layers.showBroodPheromone = !isCleanView;
+  syncLayerCheckboxes();
+});
+
+btnZoomIn.addEventListener('click', () => {
+  renderer.zoomAtCenter(1.4);
+  updateZoomBadge();
+});
+
+btnZoomOut.addEventListener('click', () => {
+  renderer.zoomAtCenter(1 / 1.4);
+  updateZoomBadge();
+});
+
+btnZoomReset.addEventListener('click', () => {
+  renderer.resetCamera();
+  updateZoomBadge();
+});
 
 // Right-rail tabs
 railTabInspect.addEventListener('click', () => {
@@ -360,6 +449,8 @@ btnPlayPause.addEventListener('click', () => {
 });
 
 btnReset.addEventListener('click', () => {
+  renderer.resetCamera();
+  updateZoomBadge();
   postSim({
     type: 'loadPreset',
     preset: presetSelect.value as PresetId,
@@ -373,6 +464,8 @@ btnRandomAnt.addEventListener('click', () => {
 });
 
 presetSelect.addEventListener('change', () => {
+  renderer.resetCamera();
+  updateZoomBadge();
   postSim({
     type: 'loadPreset',
     preset: presetSelect.value as PresetId,
@@ -398,30 +491,49 @@ document.querySelectorAll<HTMLButtonElement>('.tool-btn[data-tool]').forEach((bt
       .querySelectorAll('.tool-btn[data-tool]')
       .forEach((other) => other.classList.remove('active'));
     btn.classList.add('active');
-    canvas.style.cursor = activeTool === 'inspect' ? 'pointer' : 'crosshair';
+    canvas.style.cursor = activeTool === 'inspect' ? 'grab' : 'crosshair';
   });
 });
 
+function refreshCleanFlag(): void {
+  isCleanView =
+    !layers.showHumidity &&
+    !layers.showTemperature &&
+    !layers.showHomePheromone &&
+    !layers.showFoodPheromone &&
+    !layers.showDigPheromone &&
+    !layers.showBroodPheromone;
+  btnViewClean.textContent = isCleanView ? 'Olho Nu' : 'Sensores';
+  btnViewClean.classList.toggle('active', isCleanView);
+}
+
 layerHumidity.addEventListener('change', () => {
   layers.showHumidity = layerHumidity.checked;
+  refreshCleanFlag();
 });
 layerTemperature.addEventListener('change', () => {
   layers.showTemperature = layerTemperature.checked;
+  refreshCleanFlag();
 });
 layerLight.addEventListener('change', () => {
   layers.showLight = layerLight.checked;
+  refreshCleanFlag();
 });
 layerHome.addEventListener('change', () => {
   layers.showHomePheromone = layerHome.checked;
+  refreshCleanFlag();
 });
 layerFood.addEventListener('change', () => {
   layers.showFoodPheromone = layerFood.checked;
+  refreshCleanFlag();
 });
 layerDig.addEventListener('change', () => {
   layers.showDigPheromone = layerDig.checked;
+  refreshCleanFlag();
 });
 layerBrood.addEventListener('change', () => {
   layers.showBroodPheromone = layerBrood.checked;
+  refreshCleanFlag();
 });
 layerAlarm.addEventListener('change', () => {
   layers.showAlarmPheromone = layerAlarm.checked;
@@ -449,32 +561,118 @@ paramPop.addEventListener('input', () => {
   valPop.textContent = paramPop.value;
 });
 
+// Touch-first Pointer Handling: 2-finger pinch-to-zoom + pan + 1-finger inspect/pan/brush
+const activePointers = new Map<number, { x: number; y: number }>();
+let lastPinchDist = 0;
+let lastPinchCenter: { x: number; y: number } | null = null;
+let dragStartPos: { x: number; y: number } | null = null;
+let lastPanPos: { x: number; y: number } | null = null;
+let didPanDrag = false;
+
 canvas.addEventListener('pointerdown', (e) => {
-  isPointerDown = true;
   canvas.setPointerCapture(e.pointerId);
-  const pos = renderer.clientToWorld(e.clientX, e.clientY);
-  applyToolAt(pos.x, pos.y, true);
+  activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+  if (activePointers.size === 2) {
+    // Enter 2-finger pinch/pan gesture (works with any tool!)
+    const pts = Array.from(activePointers.values());
+    lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+    lastPinchCenter = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
+    didPanDrag = true;
+    return;
+  }
+
+  dragStartPos = { x: e.clientX, y: e.clientY };
+  lastPanPos = { x: e.clientX, y: e.clientY };
+  didPanDrag = false;
+
+  if (activeTool !== 'inspect') {
+    const pos = renderer.clientToWorld(e.clientX, e.clientY);
+    applyToolAt(pos.x, pos.y, true);
+  }
 });
 
 canvas.addEventListener('pointermove', (e) => {
+  if (activePointers.has(e.pointerId)) {
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  }
+
+  // 2-finger pinch-to-zoom & pan
+  if (activePointers.size === 2) {
+    const pts = Array.from(activePointers.values());
+    const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+    const center = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
+
+    if (lastPinchDist > 8 && dist > 8) {
+      renderer.zoomAtClient(center.x, center.y, dist / lastPinchDist);
+      updateZoomBadge();
+    }
+    if (lastPinchCenter) {
+      renderer.panByDisplay(center.x - lastPinchCenter.x, center.y - lastPinchCenter.y);
+    }
+    lastPinchDist = dist;
+    lastPinchCenter = center;
+    return;
+  }
+
   const pos = renderer.clientToWorld(e.clientX, e.clientY);
   const spec = brushSpecForTool(activeTool);
   hoverBrush = spec
     ? { worldX: pos.x, worldY: pos.y, radius: spec.radius, color: spec.color }
     : null;
-  if (isPointerDown && activeTool !== 'inspect' && activeTool !== 'intruder') {
-    applyToolAt(pos.x, pos.y, false);
+
+  if (activePointers.size === 1) {
+    if (activeTool === 'inspect') {
+      if (dragStartPos && Math.hypot(e.clientX - dragStartPos.x, e.clientY - dragStartPos.y) > 5) {
+        didPanDrag = true;
+      }
+      if (didPanDrag && lastPanPos && renderer.getCamera().zoom > 1.01) {
+        renderer.panByDisplay(e.clientX - lastPanPos.x, e.clientY - lastPanPos.y);
+      }
+      lastPanPos = { x: e.clientX, y: e.clientY };
+    } else if (activeTool !== 'intruder') {
+      applyToolAt(pos.x, pos.y, false);
+    }
   }
 });
 
-canvas.addEventListener('pointerup', () => {
-  isPointerDown = false;
+canvas.addEventListener('pointerup', (e) => {
+  const wasSingleInspectTap =
+    activePointers.size === 1 && activeTool === 'inspect' && !didPanDrag;
+  activePointers.delete(e.pointerId);
+
+  if (activePointers.size < 2) {
+    lastPinchDist = 0;
+    lastPinchCenter = null;
+  }
+
+  if (wasSingleInspectTap) {
+    const pos = renderer.clientToWorld(e.clientX, e.clientY);
+    applyToolAt(pos.x, pos.y, true);
+  }
+});
+
+canvas.addEventListener('pointercancel', (e) => {
+  activePointers.delete(e.pointerId);
+  lastPinchDist = 0;
+  lastPinchCenter = null;
 });
 
 canvas.addEventListener('pointerleave', () => {
-  isPointerDown = false;
   hoverBrush = null;
 });
+
+// Desktop wheel zoom centered on cursor
+canvas.addEventListener(
+  'wheel',
+  (e) => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+    renderer.zoomAtClient(e.clientX, e.clientY, factor);
+    updateZoomBadge();
+  },
+  { passive: false },
+);
 
 // PWA Offline Service Worker registration + Install Prompt
 let deferredInstallPrompt: BeforeInstallPromptEvent | null = null;

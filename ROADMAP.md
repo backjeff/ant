@@ -55,3 +55,12 @@ Plano evolutivo do **Formicarium**, ordenado para que cada fase construa a base 
   * **Batedoras inteligentes (~14% — tigmotaxia + varredura estilo Lévy):** poucas exploradoras patrulham a Arena Externa seguindo paredes/bordas com trajetos mais retos, cobrindo grande área rapidamente.
   * **Recrutamento por encontros antenais (algoritmo de Deborah Gordon):** quando uma batedora volta com semente, seu *motor display* (`exciteNeighbors`) e a trilha `FOOD` acordam em cascata a reserva estacionada no vestíbulo, formando uma fila rápida que volta ao repouso assim que a comida acaba.
   * **Migração visível da Rainha + PWA *network-first*:** pausa inicial de reconhecimento, caminhada suave com etiqueta `"Rainha migrando"` no Canvas e `sw.js` atualizado para entregar novas versões imediatamente no celular.
+
+## Fase 8 — Gráficos Realistas 2.5D (Ytong Macro), Câmera Zoom/Pinça e Switch de Estilos *(Concluída — v0.8)*
+* **Objetivo:** elevar a qualidade visual para parecer um formicário real visto de cima, mantendo 60 FPS no smartphone e arquitetura extensível de temas.
+* **Entregas:**
+  * **Arquitetura de Temas (`src/render/themes.ts`):** seletor instantâneo de estilo visual com **Realista (Ytong / Macro)** como padrão + **Telemetria Escura**, pronto para receber novos estilos (Atlas Científico, Pixel Art HD, etc.).
+  * **Profundidade 2.5D e Gesso Poroso:** *Ambient Occlusion* e sombra direcional pré-computada nas bordas das câmaras, porosidade de gesso Ytong que escurece naturalmente nas zonas úmidas, areia clara na Arena Externa e divisória de acrílico.
+  * **Hardware real do formicário:** esponja de hidratação porosa na parede esquerda, cabo térmico discreto no topo, tubo de ensaio de vidro com coluna d'água + tampão de algodão branco e sementes variadas/celeiros dourados com sombra.
+  * **Anatomia fiel de *Messor barbarus*:** corpo preto-castanho quitinoso com reflexo especular, **cabeça vermelho-cobre nas Majors e na Rainha**, e **6 patas animadas em marcha trípode** (que param quando em repouso).
+  * **Câmera Zoom/Pan Touch-First + Modo Olho Nu:** pinça com 2 dedos no celular (`1×` a `4.2×`), arrastar para mover, roda do mouse no desktop, botões compactos `− / 1× / +` e alternância rápida **Olho Nu / Sensores**.
