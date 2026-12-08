@@ -1,4 +1,4 @@
-const CACHE_NAME = 'formicarium-v0.10';
+const CACHE_NAME = 'formicarium-v0.10.1';
 const APP_SHELL = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {

@@ -476,7 +476,7 @@ export class AntColonyWorld {
       stepsSinceFood: 9999,
       stepsSinceDig: 9999,
       age: 0,
-      maxAge: Math.floor(this.rng.range(5200, 8200)),
+      maxAge: Math.floor(this.rng.range(9500, 15500)),
       foodThreshold: this.rng.range(0.004, 0.022),
       digThreshold: this.rng.range(0.12, 0.92),
       broodThreshold: this.rng.range(0.15, 0.95),
@@ -587,9 +587,13 @@ export class AntColonyWorld {
         this.recentAlarmMemory = Math.min(1, this.recentAlarmMemory + 0.08);
       }
 
-      // Local effector: drink water
-      if (action.drinkWater && this.grid.hasWaterAt(ant.x, ant.y)) {
-        ant.hydration = Math.min(1, ant.hydration + 0.35);
+      // Local effector: drink water (from Outworld test tube OR damp hydration-sponge condensation >= 70% RH!)
+      if (action.drinkWater) {
+        if (this.grid.hasWaterAt(ant.x, ant.y)) {
+          ant.hydration = Math.min(1, ant.hydration + 0.42);
+        } else if (hasMicro && this.grid.sampleHumidity(ant.x, ant.y) >= 0.7) {
+          ant.hydration = Math.min(1, ant.hydration + 0.14);
+        }
       }
 
       // Local effector: feed hungry larva underfoot (spends nurse's own energy or carried food)
@@ -600,12 +604,12 @@ export class AntColonyWorld {
             ant.cargo = 'none';
             ant.carryingFood = false;
             larva.fedProgress += 2;
-            larva.hunger = Math.max(0, larva.hunger - 0.7);
+            larva.hunger = Math.max(0, larva.hunger - 0.75);
             larva.starveTicks = 0;
-          } else if (ant.energy > 0.25) {
-            ant.energy = Math.max(0, ant.energy - 0.16);
+          } else if (ant.energy > 0.2) {
+            ant.energy = Math.max(0, ant.energy - 0.08);
             larva.fedProgress += 1;
-            larva.hunger = Math.max(0, larva.hunger - 0.58);
+            larva.hunger = Math.max(0, larva.hunger - 0.7);
             larva.starveTicks = 0;
           }
         }
@@ -614,24 +618,24 @@ export class AntColonyWorld {
       // Local effector: physically feed & hydrate the Queen mouth-to-mouth when right beside her
       if (action.feedQueen && this.queen.alive) {
         const qDist = Math.hypot(ant.x - this.queen.x, ant.y - this.queen.y);
-        if (qDist < 5.2) {
+        if (qDist < 5.5) {
           let fedQueen = false;
           if (ant.cargo === 'food') {
             ant.cargo = 'none';
             ant.carryingFood = false;
-            this.queen.energy = Math.min(1, this.queen.energy + 0.34);
+            this.queen.energy = Math.min(1, this.queen.energy + 0.38);
             this.totalDelivered += 1;
             fedQueen = true;
-          } else if (ant.energy > 0.42 && this.queen.energy < 0.94) {
-            const transfer = Math.min(0.22, (ant.energy - 0.3) * 0.55, 1 - this.queen.energy);
+          } else if (ant.energy > 0.34 && this.queen.energy < 0.94) {
+            const transfer = Math.min(0.26, (ant.energy - 0.24) * 0.55, 1 - this.queen.energy);
             if (transfer > 0.02) {
               ant.energy -= transfer;
-              this.queen.energy = Math.min(1, this.queen.energy + transfer * 1.12);
+              this.queen.energy = Math.min(1, this.queen.energy + transfer * 1.2);
               fedQueen = true;
             }
           }
-          if (hasMicro && ant.hydration > 0.48 && this.queen.hydration < 0.92) {
-            const hTransfer = Math.min(0.24, (ant.hydration - 0.34) * 0.55, 1 - this.queen.hydration);
+          if (hasMicro && ant.hydration > 0.44 && this.queen.hydration < 0.92) {
+            const hTransfer = Math.min(0.24, (ant.hydration - 0.32) * 0.55, 1 - this.queen.hydration);
             if (hTransfer > 0.02) {
               ant.hydration -= hTransfer;
               this.queen.hydration = Math.min(1, this.queen.hydration + hTransfer);
@@ -644,23 +648,29 @@ export class AntColonyWorld {
         }
       }
 
-      // Local effector: physically eat/mill a stored seed at a granary, eat at Nest, or emergency Outworld bite
-      if (action.eatFood && ant.cargo === 'none') {
-        if (this.grid.getStoredSeedAt(ant.x, ant.y) >= 1) {
-          if (this.grid.takeStoredSeedAt(ant.x, ant.y)) {
-            this.seedsMilled++;
-            // Majors crack & mill hard seeds with extra efficiency ("ant bread")
-            const gain = ant.caste === 'soldier' ? 0.72 : 0.62;
-            ant.energy = Math.min(1, ant.energy + gain);
-            if (this.rng.next() < 0.45) {
-              this.grid.dropDebrisAt(ant.x, ant.y);
+      // Local effector: physically eat/mill a stored seed at a granary, eat own carried seed if starving, or Nest store
+      if (action.eatFood) {
+        if (ant.cargo === 'food' && ant.energy < 0.36) {
+          ant.cargo = 'none';
+          ant.carryingFood = false;
+          ant.energy = 1.0;
+          this.seedsMilled++;
+        } else if (ant.cargo === 'none') {
+          if (this.grid.getStoredSeedAt(ant.x, ant.y) >= 1) {
+            if (this.grid.takeStoredSeedAt(ant.x, ant.y)) {
+              this.seedsMilled++;
+              // One whole Messor barbarus seed completely fills the ant's social stomach ("ant bread") for sharing!
+              ant.energy = 1.0;
+              if (this.rng.next() < 0.38) {
+                this.grid.dropDebrisAt(ant.x, ant.y);
+              }
             }
+          } else if (!hasMicro && this.grid.isNest(ant.x, ant.y) && this.colonyFood >= 0.35) {
+            this.colonyFood = Math.max(0, this.colonyFood - 0.35);
+            ant.energy = Math.min(1, ant.energy + 0.78);
+          } else if (ant.energy < 0.36 && this.grid.takeFoodAt(ant.x, ant.y)) {
+            ant.energy = Math.min(1, ant.energy + 0.75);
           }
-        } else if (!hasMicro && this.grid.isNest(ant.x, ant.y) && this.colonyFood >= 0.35) {
-          this.colonyFood = Math.max(0, this.colonyFood - 0.35);
-          ant.energy = Math.min(1, ant.energy + 0.58);
-        } else if (ant.energy < 0.36 && this.grid.takeFoodAt(ant.x, ant.y)) {
-          ant.energy = Math.min(1, ant.energy + 0.55);
         }
       }
 
@@ -773,16 +783,16 @@ export class AntColonyWorld {
       // Local effector: mouth-to-mouth trophallaxis (real social-stomach energy & water sharing)
       if (action.shareEnergy && neighbor) {
         let shared = false;
-        if (ant.energy > 0.54 && neighbor.energy < ant.energy - 0.14) {
-          const transfer = Math.min(0.18, (ant.energy - neighbor.energy) * 0.4);
+        if (ant.energy > 0.44 && neighbor.energy < ant.energy - 0.1) {
+          const transfer = Math.min(0.24, (ant.energy - neighbor.energy) * 0.48);
           if (transfer > 0.02) {
             ant.energy -= transfer;
             neighbor.energy = Math.min(1, neighbor.energy + transfer);
             shared = true;
           }
         }
-        if (ant.hydration > 0.56 && neighbor.hydration < ant.hydration - 0.14) {
-          const hTransfer = Math.min(0.18, (ant.hydration - neighbor.hydration) * 0.4);
+        if (ant.hydration > 0.48 && neighbor.hydration < ant.hydration - 0.12) {
+          const hTransfer = Math.min(0.22, (ant.hydration - neighbor.hydration) * 0.45);
           if (hTransfer > 0.02) {
             ant.hydration -= hTransfer;
             neighbor.hydration = Math.min(1, neighbor.hydration + hTransfer);
@@ -813,8 +823,8 @@ export class AntColonyWorld {
       // Basal + locomotion energy drain (no artificial floor -> can truly starve to 0!)
       const energyCost =
         ant.state === 'resting'
-          ? 0.00014
-          : 0.00038 * (0.45 + speedFactor * 0.55);
+          ? 0.000075
+          : 0.0002 * (0.45 + speedFactor * 0.55);
       ant.energy = Math.max(0, ant.energy - energyCost);
 
       if (hasMicro) {
@@ -824,8 +834,8 @@ export class AntColonyWorld {
         // Resting workers inside dark humid chambers conserve water; active outworld foragers dehydrate faster
         const waterCost =
           ant.state === 'resting'
-            ? 0.00008 * Math.max(0.18, 1.15 - localHum)
-            : 0.0003 * Math.max(0.22, 1.25 - localHum);
+            ? 0.00005 * Math.max(0.12, 1.1 - localHum)
+            : 0.00022 * Math.max(0.18, 1.2 - localHum);
         ant.hydration = Math.max(0, ant.hydration - waterCost);
 
         // Encounter & chemical recruitment arousal integrator (decays cleanly when food runs out)
@@ -1019,19 +1029,19 @@ export class AntColonyWorld {
         } else if (
           !this.queen.isRelocating &&
           this.ants.length + this.brood.length < this.config.maxAnts &&
-          this.brood.length < 48
+          this.brood.length < 64
         ) {
           if (hasMicro) {
-            if (this.queen.energy >= 0.56 && this.queen.hydration >= 0.35) {
-              this.queen.energy = Math.max(0, this.queen.energy - 0.16);
-              this.queen.layCooldown = 58;
+            if (this.queen.energy >= 0.48 && this.queen.hydration >= 0.35) {
+              this.queen.energy = Math.max(0, this.queen.energy - 0.1);
+              this.queen.layCooldown = 28;
               this.queen.eggsLaid++;
               this.spawnBroodNearQueen('egg');
             }
           } else if (this.queen.energy >= 0.45 && this.colonyFood >= this.config.eggFoodCost) {
             this.colonyFood -= this.config.eggFoodCost;
             this.queen.energy = Math.max(0, this.queen.energy - 0.12);
-            this.queen.layCooldown = 52;
+            this.queen.layCooldown = 48;
             this.queen.eggsLaid++;
             this.spawnBroodNearQueen('egg');
           }
@@ -1062,7 +1072,7 @@ export class AntColonyWorld {
         }
         if (b.hunger >= 0.99) {
           b.starveTicks++;
-          if (b.starveTicks >= 420) {
+          if (b.starveTicks >= 750) {
             // Unfed larva starves and dies!
             this.broodStarvedCount++;
             this.totalDeaths++;

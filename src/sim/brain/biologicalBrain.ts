@@ -279,12 +279,13 @@ export class BiologicalBrain implements AntBrain {
       });
     }
 
-    // 7. Drinking water if thirsty and standing on water
-    if (internal.hydration < 0.85 && underfoot.hasWater) {
+    // 7. Drinking water if thirsty (from Outworld water tube OR damp hydration-sponge condensation >= 70% RH!)
+    if (internal.hydration < 0.88 && (underfoot.hasWater || underfoot.humidity >= 0.7)) {
       return idleAction({
         turnDelta: (randomA - 0.5) * 0.3,
         speedFactor: 0.14,
         drinkWater: true,
+        shareEnergy,
         stateLabel: 'drinking',
       });
     }
@@ -292,7 +293,7 @@ export class BiologicalBrain implements AntBrain {
     // 7b. Physical mouth-to-mouth feeding/hydrating of the Queen when right beside her!
     if (
       underfoot.hasHungryQueen &&
-      (internal.cargo === 'food' || internal.energy > 0.44 || internal.hydration > 0.52)
+      (internal.cargo === 'food' || internal.energy > 0.36 || internal.hydration > 0.48)
     ) {
       return idleAction({
         turnDelta: (randomA - 0.5) * 0.3,
@@ -304,19 +305,22 @@ export class BiologicalBrain implements AntBrain {
       });
     }
 
-    // 7c. Physical seed milling ("ant bread") & eating at dry granaries or stocked nest store
-    //     Both Workers AND Majors mill stored seeds to refill their social stomachs!
+    // 7c. Physical seed milling ("ant bread") & eating at dry granaries, stocked nest store, or own carried seed if starving
+    const mealThreshold = underfoot.isNest ? 0.58 : 0.78;
     const wantsGranaryMeal =
+      internal.cargo === 'none' &&
       underfoot.hasStoredSeed &&
-      (internal.energy < 0.64 || (isSoldier && internal.energy < 0.84 && randomB < 0.25));
-    const starvingOnOutworldFood = internal.energy < 0.34 && underfoot.hasFood;
+      (internal.energy < mealThreshold || (isSoldier && !underfoot.isNest && internal.energy < 0.88 && randomB < 0.3));
+    const starvingOnOutworldFood =
+      internal.cargo === 'none' && internal.energy < 0.34 && underfoot.hasFood;
+    const starvingWithCarriedSeed = internal.cargo === 'food' && internal.energy < 0.32;
 
-    if (internal.cargo === 'none' && (wantsGranaryMeal || starvingOnOutworldFood)) {
+    if (wantsGranaryMeal || starvingOnOutworldFood || starvingWithCarriedSeed) {
       return idleAction({
         turnDelta: (randomA - 0.5) * 0.25,
         speedFactor: 0.12,
         eatFood: true,
-        shareEnergy,
+        shareEnergy: true,
         stateLabel: 'eating',
       });
     }
@@ -325,7 +329,7 @@ export class BiologicalBrain implements AntBrain {
     if (
       !isSoldier &&
       underfoot.hasHungryBrood &&
-      (internal.energy > 0.42 || internal.cargo === 'food')
+      (internal.energy > 0.3 || internal.cargo === 'food')
     ) {
       return idleAction({
         turnDelta: (randomA - 0.5) * 0.35,
@@ -589,25 +593,46 @@ export class BiologicalBrain implements AntBrain {
       });
     }
 
-    // 15. Thirsty ant -> seek drinking water directly if sensed
-    if (internal.hydration < 0.48) {
+    // 15. Thirsty ant -> seek drinking water tube OR climb local humidity gradient toward the damp sponge!
+    if (internal.hydration < 0.5) {
       if (center.hasWater) {
-        return idleAction({ turnDelta: wallBias, speedFactor: 1.0, stateLabel: 'drinking' });
+        return idleAction({ turnDelta: wallBias, speedFactor: 1.05, shareEnergy, stateLabel: 'drinking' });
       }
       if (left.hasWater && !right.hasWater) {
-        return idleAction({ turnDelta: -0.38, speedFactor: 1.0, stateLabel: 'drinking' });
+        return idleAction({ turnDelta: -0.38, speedFactor: 1.05, shareEnergy, stateLabel: 'drinking' });
       }
       if (right.hasWater && !left.hasWater) {
-        return idleAction({ turnDelta: 0.38, speedFactor: 1.0, stateLabel: 'drinking' });
+        return idleAction({ turnDelta: 0.38, speedFactor: 1.05, shareEnergy, stateLabel: 'drinking' });
+      }
+      const maxHum = Math.max(left.humidity, center.humidity, right.humidity);
+      if (maxHum > 0.08 && underfoot.humidity < 0.7) {
+        const humScore = (a: AntennaReading): number =>
+          a.blocked ? 0 : a.humidity * 2.2 + (a.hasWater ? 2.5 : 0) + a.home * 0.4;
+        const humTurn = this.steerAlongGradient(
+          humScore(left),
+          humScore(center),
+          humScore(right),
+          underfoot.humidity * 2.2 + underfoot.home * 0.4,
+          0.01,
+          internal.wanderNoise * 0.55,
+          randomA,
+          randomB,
+        );
+        return idleAction({
+          turnDelta: humTurn + wallBias,
+          speedFactor: 1.02,
+          shareEnergy,
+          stateLabel: 'drinking',
+        });
       }
     }
 
-    // 16. Nurse attraction to BROOD pheromone
+    // 16. Nurse attraction to BROOD / hungry Queen pheromone
     const maxBrood = Math.max(left.brood, center.brood, right.brood);
     if (
       !isSoldier &&
-      internal.energy > 0.58 &&
-      (left.hasBrood || center.hasBrood || right.hasBrood || maxBrood > internal.broodThreshold * 0.22)
+      internal.energy > 0.34 &&
+      (left.hasBrood || center.hasBrood || right.hasBrood || maxBrood > internal.broodThreshold * 0.2)
     ) {
       const nurseTurn = center.hasBrood
         ? 0
@@ -628,7 +653,7 @@ export class BiologicalBrain implements AntBrain {
 
       return idleAction({
         turnDelta: nurseTurn + wallBias,
-        speedFactor: 0.82,
+        speedFactor: 0.88,
         emitChannel: 'home',
         emitAmount: 0.25,
         shareEnergy,
@@ -636,8 +661,8 @@ export class BiologicalBrain implements AntBrain {
       });
     }
 
-    const isHungry = internal.energy < 0.54;
-    const isStarving = internal.energy < 0.36;
+    const isHungry = internal.energy < 0.56;
+    const isStarving = internal.energy < 0.34;
     const isThirsty = internal.hydration < 0.42;
 
     // 16b. Hungry ant (worker or Major): turn directly toward sensed stored granary seeds to eat/mill!
@@ -656,34 +681,86 @@ export class BiologicalBrain implements AntBrain {
     const homeAmount = this.homeDeposit(internal.stepsSinceNest);
     const maxFoodPheromone = Math.max(left.food, center.food, right.food);
     const isRecruited = internal.forageExcitement >= internal.recruitThreshold;
-    // Famine or severe thirst naturally wakes reserve workers to seek food/water outside!
-    const isActiveForager = internal.isScout || isRecruited || isStarving || isThirsty;
     const facingBrightOutworld =
       underfoot.light < 0.34 && (center.light > 0.36 || left.light > 0.42 || right.light > 0.42);
     const inCoveredNest = underfoot.light < 0.24 && !underfoot.isNest;
+    const inLabyrinthNest = inCoveredNest && underfoot.humidity > 0.12;
     const inBrightOutworld = underfoot.light > 0.52;
+    // Biological polyethism (Messor barbarus): ~34% of workers are dedicated interior nurses/millers
+    // who stay inside the dark labyrinth shuttling calories from dry granaries to the Queen & larvae!
+    const isInteriorNurse = !isSoldier && !internal.isScout && internal.broodThreshold < 0.44;
+    // Famine or severe thirst naturally wakes reserve workers to seek food/water outside!
+    const isActiveForager =
+      internal.isScout || (!isInteriorNurse && isRecruited) || isStarving || isThirsty;
 
     // 16c. Hungry ant inside a humid chamber -> drift toward drier dark chambers (where granaries live!)
-    if (isHungry && !isStarving && inCoveredNest && underfoot.humidity > 0.46) {
+    if (isHungry && inLabyrinthNest && underfoot.humidity > 0.44) {
       const dryGranaryScore = (a: AntennaReading): number =>
-        a.blocked || a.light > 0.36 ? 0 : Math.max(0, 0.85 - a.humidity) + (a.hasStoredSeed ? 0.8 : 0);
+        a.blocked || a.light > 0.36 ? 0 : Math.max(0, 0.85 - a.humidity) + (a.hasStoredSeed ? 1.4 : 0);
       const dryTurn = this.steerAlongGradient(
         dryGranaryScore(left),
         dryGranaryScore(center),
         dryGranaryScore(right),
         Math.max(0, 0.85 - underfoot.humidity),
         0.01,
-        internal.wanderNoise * 0.6,
+        internal.wanderNoise * 0.55,
         randomA,
         randomB,
       );
       return idleAction({
         turnDelta: dryTurn + wallBias,
-        speedFactor: 0.92,
+        speedFactor: 0.98,
         emitChannel: 'home',
         emitAmount: homeAmount * 0.35,
         shareEnergy,
         stateLabel: 'eating',
+      });
+    }
+
+    // 16d. Well-fed nurse/miller leaving a dry granary -> carry calories uphill along HOME + BROOD to feed Queen & larvae!
+    if (
+      inLabyrinthNest &&
+      internal.energy > 0.72 &&
+      underfoot.humidity < 0.52 &&
+      (underfoot.hasStoredSeed || (isInteriorNurse && maxBrood > 0.015))
+    ) {
+      const returnCore = (a: AntennaReading): number =>
+        a.blocked || a.light > 0.36 ? 0 : a.home * 1.4 + a.brood * 2.4 + a.humidity * 0.8;
+      const coreTurn = this.steerAlongGradient(
+        returnCore(left),
+        returnCore(center),
+        returnCore(right),
+        underfoot.home * 1.4 + underfoot.brood * 2.4 + underfoot.humidity * 0.8,
+        0.01,
+        internal.wanderNoise * 0.55,
+        randomA,
+        randomB,
+      );
+      return idleAction({
+        turnDelta: coreTurn + wallBias,
+        speedFactor: 0.96,
+        emitChannel: 'home',
+        emitAmount: homeAmount * 0.35,
+        shareEnergy,
+        stateLabel: 'nursing',
+      });
+    }
+
+    // 16e. Interior nurses do not get pulled out into the sunlit Outworld unless starving
+    if (isInteriorNurse && !isStarving && !isThirsty && facingBrightOutworld) {
+      const backTurn =
+        left.light < right.light - 0.05
+          ? -0.55
+          : right.light < left.light - 0.05
+            ? 0.55
+            : randomB < 0.5
+              ? -0.65
+              : 0.65;
+      return idleAction({
+        turnDelta: backTurn,
+        speedFactor: 0.45,
+        shareEnergy,
+        stateLabel: 'nursing',
       });
     }
 
@@ -747,8 +824,8 @@ export class BiologicalBrain implements AntBrain {
       return idleAction({ turnDelta: 0.38, speedFactor: 1.04, emitChannel: 'home', emitAmount: homeAmount, shareEnergy, stateLabel: 'following_food' });
     }
 
-    // Follow FOOD pheromone trail (wakes reserve workers immediately when a scout brings back a trail!)
-    if (maxFoodPheromone > internal.foodThreshold) {
+    // Follow FOOD pheromone trail (wakes foragers when a scout brings back a trail; interior nurses stay inside unless starving!)
+    if (maxFoodPheromone > internal.foodThreshold && (!isInteriorNurse || !inLabyrinthNest || isStarving)) {
       const turnDelta = this.steerAlongGradient(
         left.food,
         center.food,

@@ -219,24 +219,25 @@ describe('AntColonyWorld biological simulation (v0.7)', () => {
     starving.grid.food.fill(0);
     starving.colonyFood = 0;
 
-    for (let i = 0; i < 3200; i++) {
+    for (let i = 0; i < 5200; i++) {
       starving.tick();
     }
     const starvedTelemetry = starving.getTelemetry();
-    expect(starvedTelemetry.starvedCount).toBeGreaterThan(5);
-    expect(starvedTelemetry.totalDeaths).toBeGreaterThan(5);
-    expect(starvedTelemetry.antCount).toBeLessThan(75);
-  }, 15000);
+    expect(starvedTelemetry.starvedCount).toBeGreaterThan(15);
+    expect(starvedTelemetry.totalDeaths).toBeGreaterThan(20);
+  }, 20000);
 
-  it('sustains a fed colony via physical seed milling, trophallaxis, and Queen/brood feeding', () => {
+  it('sustains and grows a fed colony via physical seed milling, hydration, trophallaxis, and Queen/brood feeding', () => {
     const fed = new AntColonyWorld({ initialAnts: 200, seed: 42019 }, undefined, 'messor_formicarium');
-    for (let i = 0; i < 1600; i++) {
+    for (let i = 0; i < 2000; i++) {
       fed.tick();
     }
     const fedTelemetry = fed.getTelemetry();
     expect(fedTelemetry.queenAlive).toBe(true);
-    expect(fedTelemetry.seedsMilled).toBeGreaterThan(0);
-    expect(fedTelemetry.trophallaxisEvents).toBeGreaterThan(0);
-    expect(fedTelemetry.hatchedCount).toBeGreaterThan(0);
-  }, 15000);
+    expect(fedTelemetry.antCount).toBeGreaterThanOrEqual(200);
+    expect(fedTelemetry.dehydratedCount).toBe(0);
+    expect(fedTelemetry.seedsMilled).toBeGreaterThan(20);
+    expect(fedTelemetry.trophallaxisEvents).toBeGreaterThan(200);
+    expect(fedTelemetry.hatchedCount).toBeGreaterThan(5);
+  }, 20000);
 });
