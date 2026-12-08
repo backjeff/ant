@@ -47,3 +47,11 @@ Plano evolutivo do **Formicarium**, ordenado para que cada fase construa a base 
   * **Rainha móvel** que avalia umidade, escuridão e temperatura localmente e migra por conta própria até a câmara real ideal, irradiando `HOME` dali.
   * **Zoneamento emergente de cria e recursos:** ovos/larvas levados a câmaras escuras e úmidas; pupas movidas para câmaras quentes e moderadamente secas (acelerando a metamorfose); **celeiros secos de sementes** (`< 44% UR`) com evacuação de sementes úmidas, deterioração por mofo (`> 62% UR`), moagem em pão de formiga + cascas; hidratação por água/trofalaxia e **necroforese** levando lixo para a Arena Externa clara e seca.
   * **Novos pincéis e mapas de calor interativos:** pincéis de **Água**, **Umidade**, **Calor** e **Luz**, camadas visuais de microclima e telemetria de Celeiro e clima da Rainha.
+
+## Fase 7 — Economia de Forrageamento Real: Reserva Inativa, Batedoras e Recrutamento Antenal *(Concluída — v0.7)*
+* **Objetivo:** substituir o passeio aleatório em massa pelo algoritmo biológico real de baixa exploração basal com mobilização rápida sob demanda.
+* **Entregas:**
+  * **Reserva inativa no ninho (~60% da colônia — Charbonneau & Dornhaus):** operárias não-batedoras descansam calmamente nas câmaras escuras e no vestíbulo, economizando água e energia até serem recrutadas.
+  * **Batedoras inteligentes (~14% — tigmotaxia + varredura estilo Lévy):** poucas exploradoras patrulham a Arena Externa seguindo paredes/bordas com trajetos mais retos, cobrindo grande área rapidamente.
+  * **Recrutamento por encontros antenais (algoritmo de Deborah Gordon):** quando uma batedora volta com semente, seu *motor display* (`exciteNeighbors`) e a trilha `FOOD` acordam em cascata a reserva estacionada no vestíbulo, formando uma fila rápida que volta ao repouso assim que a comida acaba.
+  * **Migração visível da Rainha + PWA *network-first*:** pausa inicial de reconhecimento, caminhada suave com etiqueta `"Rainha migrando"` no Canvas e `sw.js` atualizado para entregar novas versões imediatamente no celular.

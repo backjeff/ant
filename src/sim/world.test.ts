@@ -19,12 +19,13 @@ function noopAction(stateLabel: AntAction['stateLabel'] = 'exploring'): AntActio
     emitChannel: null,
     emitAmount: 0,
     shareEnergy: false,
+    exciteNeighbors: false,
     triggerUTurn: false,
     stateLabel,
   };
 }
 
-describe('AntColonyWorld biological simulation (v0.6)', () => {
+describe('AntColonyWorld biological simulation (v0.7)', () => {
   it('enforces strict local sensory isolation in AntBrain inputs', () => {
     let seenInput: SensorInput | null = null;
     const spyBrain: AntBrain = {
@@ -45,6 +46,8 @@ describe('AntColonyWorld biological simulation (v0.6)', () => {
     expect('y' in seenInput!.internal).toBe(false);
     expect('nestX' in seenInput!.internal).toBe(false);
     expect(['worker', 'soldier']).toContain(seenInput!.internal.caste);
+    expect(typeof seenInput!.internal.isScout).toBe('boolean');
+    expect(typeof seenInput!.internal.forageExcitement).toBe('number');
     expect(typeof seenInput!.antennae.center.hasIntruder).toBe('boolean');
     expect(typeof seenInput!.underfoot.hasHungryBrood).toBe('boolean');
     expect(typeof seenInput!.underfoot.humidity).toBe('number');
@@ -67,6 +70,29 @@ describe('AntColonyWorld biological simulation (v0.6)', () => {
     expect(a.queen.x).toBe(b.queen.x);
     expect(a.queen.y).toBe(b.queen.y);
     expect(a.brood.length).toBe(b.brood.length);
+  });
+
+  it('keeps an inactive nest reserve with few scouts when Outworld is empty, then recruits rapidly when seeds appear', () => {
+    const world = new AntColonyWorld({ initialAnts: 220, seed: 42019 }, undefined, 'messor_formicarium');
+    // Remove Outworld food to measure baseline calm scout patrol vs inactive reserve
+    world.grid.food.fill(0);
+
+    for (let i = 0; i < 320; i++) {
+      world.tick();
+    }
+    const calm = world.getTelemetry();
+    // Majority rests calmly inside dark labyrinth; only a small scout contingent patrols outside
+    expect(calm.restingCount).toBeGreaterThan(70);
+    expect(calm.scoutsOutCount).toBeLessThan(Math.floor(calm.antCount * 0.28));
+
+    // Now drop fresh seeds in the Outworld -> scouts discover & recruit reserve workers!
+    world.grid.paintCircleFood(168, 66, 8, 9);
+    for (let i = 0; i < 650; i++) {
+      world.tick();
+    }
+    const recruited = world.getTelemetry();
+    expect(recruited.totalDelivered).toBeGreaterThan(8);
+    expect(recruited.storedSeeds).toBeGreaterThan(4);
   });
 
   it('emergently zones Messor barbarus Queen (dark+humid), brood, and dry seed granaries in messor_formicarium', () => {

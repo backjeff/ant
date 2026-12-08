@@ -597,15 +597,23 @@ export class FormicariumRenderer {
     ctx.save();
     ctx.translate(px, py);
 
-    // Subtle visual ring while the Queen is actively scouting for a better chamber
+    // Subtle visual ring + crisp micro-label while the Queen is actively migrating to a better chamber
     if (q.isRelocating) {
       ctx.beginPath();
-      ctx.arc(0, 0, len * 1.65, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(223, 154, 59, 0.55)';
-      ctx.lineWidth = 1.2;
+      ctx.arc(0, 0, len * 1.8, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(235, 174, 72, 0.78)';
+      ctx.lineWidth = 1.4;
       ctx.setLineDash([3, 3]);
       ctx.stroke();
       ctx.setLineDash([]);
+
+      ctx.font = '600 9.5px Inter, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(19, 17, 15, 0.78)';
+      const tagW = 86;
+      ctx.fillRect(-tagW / 2, -len * 1.8 - 16, tagW, 13);
+      ctx.fillStyle = '#f5c76e';
+      ctx.fillText('Rainha migrando', 0, -len * 1.8 - 6.5);
     }
 
     ctx.rotate(q.angle);
@@ -738,13 +746,16 @@ export class FormicariumRenderer {
     let bodyColor = isSoldier ? '#d98c5f' : '#d6c3a5';
     let gasterColor = isSoldier ? '#7c3f23' : '#9b7b58';
 
-    // State codes match STATE_TO_CODE (7=defending, 9=alarmed, 6=nursing, 11=moving_brood, 10=storing_seed, 12=drinking, 3=digging)
+    // State codes match STATE_TO_CODE (7=defending, 8=resting, 9=alarmed, 6=nursing, 11=moving_brood, 10=storing_seed, 12=drinking, 3=digging)
     if (stateCode === 7) {
       bodyColor = '#fb923c';
       gasterColor = '#b91c1c';
     } else if (stateCode === 9) {
       bodyColor = '#f87171';
       gasterColor = '#dc2626';
+    } else if (stateCode === 8) {
+      bodyColor = isSoldier ? '#a8704e' : '#a1907a';
+      gasterColor = isSoldier ? '#5c311c' : '#6b5742';
     } else if (stateCode === 6 || stateCode === 11) {
       bodyColor = '#f5e1be';
       gasterColor = '#b79263';

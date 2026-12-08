@@ -218,6 +218,7 @@ export class NeuralBrain implements AntBrain {
         emitChannel: internal.cargo === 'food' ? 'food' : 'home',
         emitAmount: internal.cargo === 'food' ? 0.75 : 0.25,
         shareEnergy: false,
+        exciteNeighbors: internal.cargo === 'food',
         triggerUTurn: false,
         stateLabel: internal.cargo === 'food' ? 'returning_home' : 'exploring',
       };
@@ -342,6 +343,7 @@ export class NeuralBrain implements AntBrain {
       emitChannel,
       emitAmount,
       shareEnergy: contact.touchedAnt && internal.energy > 0.72 && contact.otherEnergy < 0.48,
+      exciteNeighbors: internal.cargo === 'food',
       triggerUTurn,
       stateLabel,
     };

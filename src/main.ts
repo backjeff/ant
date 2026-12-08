@@ -40,6 +40,7 @@ const metricSeeds = requireEl<HTMLElement>('metric-seeds');
 const metricQueenClimate = requireEl<HTMLElement>('metric-queen-climate');
 const metricTicks = requireEl<HTMLElement>('metric-ticks');
 
+const statReserveOutworld = requireEl<HTMLElement>('stat-reserve-outworld');
 const statForaging = requireEl<HTMLElement>('stat-foraging');
 const statNursing = requireEl<HTMLElement>('stat-nursing');
 const statCleaning = requireEl<HTMLElement>('stat-cleaning');
@@ -201,7 +202,7 @@ function activateBrain(mode: 'bio' | 'neural', genome?: NeuralGenomeJSON): void 
     postSim({ type: 'setBrain', mode: 'bio' });
     btnBrainBio.classList.add('active');
     btnBrainNeural.classList.remove('active');
-    activeBrainLabel.textContent = 'Messor barbarus v0.6';
+    activeBrainLabel.textContent = 'Messor barbarus v0.7';
   } else {
     postSim({ type: 'setBrain', mode: 'neural', genome });
     btnBrainNeural.classList.add('active');
@@ -254,9 +255,12 @@ function syncTelemetryUI(snap: WorldSnapshot): void {
   metricAnts.textContent = `${t.workerCount}/${t.soldierCount}`;
   metricBrood.textContent = `${t.eggCount}·${t.larvaCount}·${t.pupaCount}`;
   metricSeeds.textContent = String(t.storedSeeds);
-  metricQueenClimate.textContent = `${Math.round(t.queenHumidity * 100)}% · ${t.queenTempC.toFixed(0)}°C`;
+  metricQueenClimate.textContent = t.queenRelocating
+    ? `Migrando · ${Math.round(t.queenHumidity * 100)}%`
+    : `${Math.round(t.queenHumidity * 100)}% · ${t.queenTempC.toFixed(0)}°C`;
   metricTicks.textContent = t.tick.toLocaleString('pt-BR');
 
+  statReserveOutworld.textContent = `${t.restingCount} / ${t.scoutsOutCount}`;
   statForaging.textContent = String(t.followingCount + t.returningCount);
   statNursing.textContent = `${t.nursingCount} (${t.broodMoved} mov.)`;
   statCleaning.textContent = `${t.carryingDirtCount} / ${t.trashExported}`;

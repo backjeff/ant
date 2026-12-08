@@ -4,10 +4,11 @@ Simulação biológica e evolutiva offline (**PWA**) de um formigueiro digital e
 
 Cada formiga age de forma autônoma recebendo **apenas estímulos locais** (3 pontos de antena em 5 canais químicos, microclima físico local de umidade/temperatura/luz, tato de terreno/rocha/terra/sementes/água/cria/intruso, contato antenal imediato e propriocepção interna) — sem coordenadas globais, GPS ou rótulos fixos de câmara.
 
-## Recursos (v0.6 — *Messor barbarus* & Labirinto Microclimático)
+## Recursos (v0.7 — *Messor barbarus*, Microclima & Recrutamento Real)
 
 * **Isolamento sensorial estrito:** contrato `SensorInput -> AntBrain -> AntAction` validado por testes automatizados.
 * **Formicário Labirinto *Messor barbarus* (sem salas fixas):** 7 câmaras pré-esculpidas conectadas a uma Arena Externa iluminada, com **3 campos físicos** (umidade relativa, temperatura `20–32°C` e luz). A **Rainha móvel** escolhe sozinha a câmara escura e úmida, operárias separam **ovos/larvas** (úmido) de **pupas** (quente), estocam sementes em **celeiros secos** (evacuando grãos úmidos antes de mofarem), bebem água e fazem **necroforese** levando cascas e detritos para a Arena Externa clara.
+* **Reserva inativa, batedoras e recrutamento antenal:** ~60% das operárias descansam no escuro economizando água/energia enquanto apenas ~14% de **batedoras** patrulham a Arena Externa (com tigmotaxia nas bordas e varredura estilo Lévy); ao encontrar sementes, elas acordam em cascata a reserva no vestíbulo via encontros antenais (modelo de Deborah Gordon).
 * **Estigmergia em 5 canais químicos (`double-buffer`):** `HOME`, `FOOD`, `DIG`, `BROOD` e `ALARM`.
 * **Terreno escavável e arquitetura emergente:** terra estratificada com compactação, rocha impenetrável, túneis orgânicos, transporte de terra e pilhas de detritos.
 * **Ciclo de vida, castas e defesa:** Rainha, ovos → larvas → pupas → adultas, operárias polimórficas (forrageadoras, escavadoras, nutrizes, faxineiras) e soldados/majors que sobem o gradiente de `ALARM` para abater besouros intrusos.

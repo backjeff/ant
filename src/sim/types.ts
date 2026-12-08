@@ -96,6 +96,7 @@ export interface ContactReading {
   readonly otherCargo: CargoKind;
   readonly otherEnergy: number;
   readonly otherHydration: number;
+  readonly otherExcitement: number;
   readonly otherState: AntBehaviorState | null;
 }
 
@@ -105,9 +106,15 @@ export interface ContactReading {
  */
 export interface InternalStateReading {
   readonly caste: AntCaste;
+  /** ~14% of workers are natural scouts that patrol outside even without active food trails */
+  readonly isScout: boolean;
   readonly hp: number;
   readonly energy: number;
   readonly hydration: number;
+  /** Encounter-driven recruitment arousal [0..1] (Deborah Gordon's antennal-rate model) */
+  readonly forageExcitement: number;
+  /** Individual threshold to wake up from inactive nest reserve and forage outside */
+  readonly recruitThreshold: number;
   readonly cargo: CargoKind;
   readonly carryingFood: boolean;
   readonly stepsSinceNest: number;
@@ -159,6 +166,8 @@ export interface AntAction {
   readonly emitChannel: PheromoneChannel | null;
   readonly emitAmount: number;
   readonly shareEnergy: boolean;
+  /** Motor display / antennal recruitment signal to wake nearby resting workers */
+  readonly exciteNeighbors: boolean;
   readonly triggerUTurn: boolean;
   readonly stateLabel: AntBehaviorState;
 }
@@ -178,6 +187,7 @@ export interface AntBrain {
 export interface AntAgent {
   readonly id: number;
   readonly caste: AntCaste;
+  readonly isScout: boolean;
   x: number;
   y: number;
   angle: number;
@@ -185,6 +195,8 @@ export interface AntAgent {
   readonly maxHp: number;
   energy: number;
   hydration: number;
+  forageExcitement: number;
+  readonly recruitThreshold: number;
   cargo: CargoKind;
   carryingFood: boolean;
   carriedBrood: BroodEntity | null;
@@ -272,6 +284,9 @@ export interface WorldTelemetry {
   readonly queenHumidity: number;
   readonly queenTempC: number;
   readonly queenLight: number;
+  readonly queenRelocating: boolean;
+  readonly restingCount: number;
+  readonly scoutsOutCount: number;
   readonly carryingCount: number;
   readonly exploringCount: number;
   readonly followingCount: number;

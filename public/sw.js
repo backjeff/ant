@@ -1,4 +1,4 @@
-const CACHE_NAME = 'formicarium-v0.6';
+const CACHE_NAME = 'formicarium-v0.7';
 const APP_SHELL = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -28,7 +28,29 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Cache-first with background refresh so app & Web Workers run 100% offline
+  const isHtmlNav =
+    req.mode === 'navigate' ||
+    url.pathname.endsWith('/') ||
+    url.pathname.endsWith('.html');
+
+  // Network-first for HTML/navigation so new deployments appear immediately on mobile,
+  // falling back seamlessly to offline cache when disconnected.
+  if (isHtmlNav) {
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          if (res && res.status === 200) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(req).then((cached) => cached || caches.match('./index.html'))),
+    );
+    return;
+  }
+
+  // Cache-first with background refresh for hashed JS/CSS/worker assets
   event.respondWith(
     caches.match(req).then((cached) => {
       const networkFetch = fetch(req)

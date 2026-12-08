@@ -438,10 +438,13 @@ export class AntColonyWorld {
     const soldierProb = this.recentAlarmMemory > 0.2 ? 0.36 : 0.16;
     const caste: AntCaste = casteOverride ?? (this.rng.next() < soldierProb ? 'soldier' : 'worker');
     const maxHp = caste === 'soldier' ? 28 : 11;
+    // Biological realism: ~14% of workers act as natural scouts patrolling outside without a trail
+    const isScout = caste === 'worker' && this.rng.next() < 0.14;
 
     const ant: AntAgent = {
       id: this.nextAntId++,
       caste,
+      isScout,
       x,
       y,
       angle: this.rng.range(0, Math.PI * 2),
@@ -449,6 +452,8 @@ export class AntColonyWorld {
       maxHp,
       energy: this.rng.range(0.78, 1.0),
       hydration: this.rng.range(0.76, 1.0),
+      forageExcitement: 0,
+      recruitThreshold: this.rng.range(0.24, 0.72),
       cargo: 'none',
       carryingFood: false,
       carriedBrood: null,
@@ -622,6 +627,7 @@ export class AntColonyWorld {
           ant.cargo = 'food';
           ant.carryingFood = true;
           ant.stepsSinceFood = 0;
+          ant.forageExcitement = 1.0;
         }
       } else if (action.pickupStoredSeed && ant.cargo === 'none') {
         if (this.grid.takeStoredSeedAt(ant.x, ant.y)) {
@@ -647,6 +653,7 @@ export class AntColonyWorld {
         if (this.grid.storeSeedAt(ant.x, ant.y)) {
           this.totalDelivered += 1;
           ant.energy = Math.min(1, ant.energy + 0.32);
+          ant.forageExcitement = Math.max(0.85, ant.forageExcitement);
           ant.stepsSinceNest = 0;
           ant.cargo = 'none';
           ant.carryingFood = false;
@@ -705,6 +712,15 @@ export class AntColonyWorld {
         }
       }
 
+      // Local effector: Deborah Gordon encounter-based recruitment (antennal motor display)
+      if (action.exciteNeighbors && neighbor && neighbor.caste === 'worker') {
+        if (ant.cargo === 'food') {
+          neighbor.forageExcitement = Math.min(1, neighbor.forageExcitement + 0.52);
+        } else if (ant.forageExcitement > neighbor.forageExcitement + 0.12) {
+          neighbor.forageExcitement = Math.min(1, neighbor.forageExcitement + 0.26);
+        }
+      }
+
       // Local effector: trophallaxis (food energy & water hydration sharing)
       if (action.shareEnergy && neighbor) {
         let shared = false;
@@ -746,7 +762,24 @@ export class AntColonyWorld {
 
       if (hasMicro) {
         const localHum = this.grid.sampleHumidity(ant.x, ant.y);
-        ant.hydration = Math.max(0.15, ant.hydration - 0.00024 * (1.2 - localHum));
+        const localFoodTrail = this.grid.samplePheromone('food', ant.x, ant.y);
+        const localLight = this.grid.sampleLight(ant.x, ant.y);
+        // Resting workers inside dark nest conserve water & energy; active outworld foragers lose water faster
+        const waterCost = ant.state === 'resting' ? 0.00006 : 0.00024 * (1.2 - localHum);
+        ant.hydration = Math.max(0.15, ant.hydration - waterCost);
+
+        // Encounter & chemical recruitment arousal integrator (decays cleanly when food runs out)
+        if (ant.cargo === 'food') {
+          ant.forageExcitement = Math.max(0.9, ant.forageExcitement);
+        } else if (localFoodTrail > 0.035) {
+          ant.forageExcitement = Math.min(1, ant.forageExcitement + 0.045);
+        } else if (localLight > 0.52) {
+          // Empty-handed out in bright Outworld with no food trail -> excitement fades faster so reserve returns inside
+          ant.forageExcitement *= 0.988;
+        } else {
+          ant.forageExcitement *= 0.9965;
+        }
+        if (ant.forageExcitement < 0.002) ant.forageExcitement = 0;
       }
 
       ant.stepsSinceFood =
@@ -819,58 +852,65 @@ export class AntColonyWorld {
         this.grid.depositPheromone('home', this.queen.x, this.queen.y - 2, 0.55);
       } else {
         this.queen.isRelocating = true;
-        // Local 7-ray microclimate sensing (no global coordinates!)
-        const offsets = [-1.25, -0.78, -0.38, 0, 0.38, 0.78, 1.25];
-        const reach = 4.6;
-        let bestOffset = 0;
-        let bestScore = -1e9;
-        let foundOpen = false;
+        // Brief initial orientation pause (first 55 ticks) so the user clearly sees her depart the vestibule
+        if (this.tickCount < 55) {
+          this.queen.angle = this.wrapAngle(this.queen.angle + (this.rng.next() - 0.5) * 0.08);
+          this.grid.depositPheromone('home', this.queen.x, this.queen.y, 0.55);
+        } else {
+          // Local 7-ray microclimate sensing (no global coordinates!)
+          const offsets = [-1.25, -0.78, -0.38, 0, 0.38, 0.78, 1.25];
+          const reach = 4.6;
+          let bestOffset = 0;
+          let bestScore = -1e9;
+          let foundOpen = false;
 
-        for (let k = 0; k < offsets.length; k++) {
-          const off = offsets[k];
-          const sx = this.queen.x + Math.cos(this.queen.angle + off) * reach;
-          const sy = this.queen.y + Math.sin(this.queen.angle + off) * reach;
-          if (this.grid.isSolid(sx, sy)) continue;
-          foundOpen = true;
+          for (let k = 0; k < offsets.length; k++) {
+            const off = offsets[k];
+            const sx = this.queen.x + Math.cos(this.queen.angle + off) * reach;
+            const sy = this.queen.y + Math.sin(this.queen.angle + off) * reach;
+            if (this.grid.isSolid(sx, sy)) continue;
+            foundOpen = true;
 
-          const sh = this.grid.sampleHumidity(sx, sy);
-          const st = this.grid.sampleTemperature(sx, sy);
-          const sl = this.grid.sampleLight(sx, sy);
-          const so = this.grid.countOpenNeighbors(sx, sy);
+            const sh = this.grid.sampleHumidity(sx, sy);
+            const st = this.grid.sampleTemperature(sx, sy);
+            const sl = this.grid.sampleLight(sx, sy);
+            const so = this.grid.countOpenNeighbors(sx, sy);
 
-          // Strong attraction uphill on humidity + darkness, avoiding overheating & dead ends
-          const forwardMomentum = off === 0 ? 0.012 : 0;
-          const score =
-            sh * 2.2 +
-            (1 - sl) * 1.1 -
-            Math.max(0, st - 0.65) * 0.9 +
-            so * 0.03 +
-            forwardMomentum +
-            (this.rng.next() - 0.5) * 0.035;
+            // Strong attraction uphill on humidity + darkness, avoiding overheating & dead ends
+            const forwardMomentum = off === 0 ? 0.012 : 0;
+            const score =
+              sh * 2.2 +
+              (1 - sl) * 1.1 -
+              Math.max(0, st - 0.65) * 0.9 +
+              so * 0.03 +
+              forwardMomentum +
+              (this.rng.next() - 0.5) * 0.035;
 
-          if (score > bestScore) {
-            bestScore = score;
-            bestOffset = off;
+            if (score > bestScore) {
+              bestScore = score;
+              bestOffset = off;
+            }
           }
-        }
 
-        if (foundOpen) {
-          this.queen.angle = this.wrapAngle(this.queen.angle + bestOffset * 0.42);
-        } else {
-          this.queen.angle = this.wrapAngle(this.queen.angle + (this.rng.next() < 0.5 ? 1.4 : -1.4));
-        }
+          if (foundOpen) {
+            this.queen.angle = this.wrapAngle(this.queen.angle + bestOffset * 0.42);
+          } else {
+            this.queen.angle = this.wrapAngle(this.queen.angle + (this.rng.next() < 0.5 ? 1.4 : -1.4));
+          }
 
-        const nx = this.queen.x + Math.cos(this.queen.angle) * 0.32;
-        const ny = this.queen.y + Math.sin(this.queen.angle) * 0.32;
-        if (!this.grid.isSolid(nx, ny)) {
-          this.queen.x = nx;
-          this.queen.y = ny;
-          this.nestX = nx;
-          this.nestY = ny;
-        } else {
-          this.queen.angle = this.wrapAngle(this.queen.angle + (this.rng.next() < 0.5 ? 1.15 : -1.15));
+          // Smooth, clearly observable royal walk (0.24 cells/tick)
+          const nx = this.queen.x + Math.cos(this.queen.angle) * 0.24;
+          const ny = this.queen.y + Math.sin(this.queen.angle) * 0.24;
+          if (!this.grid.isSolid(nx, ny)) {
+            this.queen.x = nx;
+            this.queen.y = ny;
+            this.nestX = nx;
+            this.nestY = ny;
+          } else {
+            this.queen.angle = this.wrapAngle(this.queen.angle + (this.rng.next() < 0.5 ? 1.15 : -1.15));
+          }
+          this.grid.depositPheromone('home', this.queen.x, this.queen.y, 0.48);
         }
-        this.grid.depositPheromone('home', this.queen.x, this.queen.y, 0.48);
       }
     } else {
       // Classic presets: Queen gently turns in the heart of the nest and radiates HOME odor
@@ -1110,6 +1150,7 @@ export class AntColonyWorld {
           otherCargo: neighbor.cargo,
           otherEnergy: neighbor.energy,
           otherHydration: neighbor.hydration,
+          otherExcitement: neighbor.forageExcitement,
           otherState: neighbor.state,
         }
       : {
@@ -1119,6 +1160,7 @@ export class AntColonyWorld {
           otherCargo: 'none' as const,
           otherEnergy: 0,
           otherHydration: 0,
+          otherExcitement: 0,
           otherState: null,
         };
 
@@ -1128,9 +1170,12 @@ export class AntColonyWorld {
       contact,
       internal: {
         caste: ant.caste,
+        isScout: ant.isScout,
         hp: ant.hp / ant.maxHp,
         energy: ant.energy,
         hydration: ant.hydration,
+        forageExcitement: ant.forageExcitement,
+        recruitThreshold: ant.recruitThreshold,
         cargo: ant.cargo,
         carryingFood: ant.cargo === 'food',
         stepsSinceNest: ant.stepsSinceNest,
@@ -1164,6 +1209,8 @@ export class AntColonyWorld {
   getTelemetry(): WorldTelemetry {
     let workerCount = 0;
     let soldierCount = 0;
+    let restingCount = 0;
+    let scoutsOutCount = 0;
     let carryingCount = 0;
     let exploringCount = 0;
     let followingCount = 0;
@@ -1173,16 +1220,23 @@ export class AntColonyWorld {
     let nursingCount = 0;
     let defendingCount = 0;
     let alarmedCount = 0;
+    const hasMicro = this.grid.hasMicroclimate;
 
     for (let i = 0; i < this.ants.length; i++) {
       const ant = this.ants[i];
       if (ant.caste === 'soldier') soldierCount++;
       else workerCount++;
 
+      if (hasMicro && this.grid.sampleLight(ant.x, ant.y) > 0.48) {
+        scoutsOutCount++;
+      }
+
       if (ant.cargo === 'food') carryingCount++;
       switch (ant.state) {
-        case 'exploring':
         case 'resting':
+          restingCount++;
+          break;
+        case 'exploring':
         case 'drinking':
           exploringCount++;
           break;
@@ -1250,6 +1304,9 @@ export class AntColonyWorld {
       queenHumidity: qHum,
       queenTempC: 20 + qTemp * 12,
       queenLight: qLight,
+      queenRelocating: this.queen.isRelocating,
+      restingCount,
+      scoutsOutCount,
       carryingCount,
       exploringCount,
       followingCount,

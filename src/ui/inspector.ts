@@ -99,7 +99,8 @@ export function renderAntInspector(container: HTMLElement, ant: AntAgent | null)
 
   const { antennae, underfoot, contact, internal } = ant.lastSensor;
   const action = ant.lastAction;
-  const casteLabel = internal.caste === 'soldier' ? 'Major' : 'Operária';
+  const casteLabel =
+    internal.caste === 'soldier' ? 'Major' : internal.isScout ? 'Batedora' : 'Reserva';
   const emitLabel = action.emitChannel
     ? `${action.emitChannel.toUpperCase()} (${action.emitAmount.toFixed(2)})`
     : 'Nenhum';
@@ -108,7 +109,7 @@ export function renderAntInspector(container: HTMLElement, ant: AntAgent | null)
     ? 'Intruso!'
     : contact.touchedAnt
       ? contact.otherCarryingFood
-        ? 'Com semente'
+        ? 'Recrutando!'
         : 'Antenal'
       : 'Nenhum';
 
@@ -140,12 +141,12 @@ export function renderAntInspector(container: HTMLElement, ant: AntAgent | null)
         <span class="kv-val">${Math.round(underfoot.light * 100)}%</span>
       </div>
       <div class="kv-item">
-        <span class="kv-key">Hidratação</span>
-        <span class="kv-val">${Math.round(internal.hydration * 100)}%</span>
+        <span class="kv-key">Excitação</span>
+        <span class="kv-val accent-green">${Math.round(internal.forageExcitement * 100)}%</span>
       </div>
       <div class="kv-item">
-        <span class="kv-key">Energia</span>
-        <span class="kv-val">${Math.round(internal.energy * 100)}%</span>
+        <span class="kv-key">Hidratação</span>
+        <span class="kv-val">${Math.round(internal.hydration * 100)}%</span>
       </div>
       <div class="kv-item">
         <span class="kv-key">Carga</span>
@@ -162,7 +163,7 @@ export function renderAntInspector(container: HTMLElement, ant: AntAgent | null)
     </div>
 
     <p class="isolation-note">
-      Zero salas fixas: a Rainha, ovos/larvas (úmido), pupas (quente), celeiro (seco) e lixo (claro) emergem só de sensores locais.
+      Reserva inativa (~60%) descansa no escuro até batedoras (~14%) voltarem com sementes e acordarem o vestíbulo por contato antenal.
     </p>
   `;
 }

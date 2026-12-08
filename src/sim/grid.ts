@@ -96,7 +96,7 @@ export class EnvironmentGrid {
     this.debris.fill(0);
     this.humidity.fill(0.45);
     this.temperature.fill(0.42);
-    this.light.fill(0.15);
+    this.light.fill(0.45);
     this.humiditySource.fill(0);
     this.temperatureSource.fill(0);
     this.lightSource.fill(0);

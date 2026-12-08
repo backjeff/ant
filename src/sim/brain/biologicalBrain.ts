@@ -19,21 +19,23 @@ function idleAction(
     emitChannel: null,
     emitAmount: 0,
     shareEnergy: false,
+    exciteNeighbors: false,
     triggerUTurn: false,
     ...overrides,
   };
 }
 
 /**
- * Pure biological reactive + finite-state + Braitenberg antenna brain (v0.6 — Messor barbarus).
+ * Pure biological reactive + finite-state + Braitenberg antenna brain (v0.7 — Messor barbarus).
  *
  * Imports ONLY `SensorInput` and `AntAction` types.
  * Zero access to world state, global coordinates, or chamber labels.
- * Emergent chamber allocation inside pre-built formicaria arises strictly from local
- * humidity, temperature, light, enclosure, and 5 chemical pheromone gradients.
+ * Emergent chamber allocation & efficient foraging arise strictly from local
+ * humidity, temperature, light, enclosure, 5 pheromone channels, inactive nest reserve,
+ * scout thigmotaxis, and Deborah Gordon's encounter-based recruitment.
  */
 export class BiologicalBrain implements AntBrain {
-  readonly name = 'Messor barbarus v0.6 (Microclima + Labirinto)';
+  readonly name = 'Messor barbarus v0.7 (Reserva + Batedoras)';
 
   decide(input: SensorInput): AntAction {
     const { antennae, underfoot, contact, internal, randomA, randomB } = input;
@@ -339,8 +341,9 @@ export class BiologicalBrain implements AntBrain {
           speedFactor: 0.22,
           storeSeed: true,
           emitChannel: 'food',
-          emitAmount: 0.72,
+          emitAmount: 0.78,
           shareEnergy: true,
+          exciteNeighbors: true,
           triggerUTurn: true,
           stateLabel: 'storing_seed',
         });
@@ -350,21 +353,21 @@ export class BiologicalBrain implements AntBrain {
 
       // Direct contact with nest or dry granary pile
       if (center.isNest) {
-        return idleAction({ turnDelta: wallBias, speedFactor: 1.0, emitChannel: 'food', emitAmount, shareEnergy, stateLabel: 'returning_home' });
+        return idleAction({ turnDelta: wallBias, speedFactor: 1.0, emitChannel: 'food', emitAmount, shareEnergy, exciteNeighbors: true, stateLabel: 'returning_home' });
       }
       if (left.isNest && !right.isNest) {
-        return idleAction({ turnDelta: -0.36, speedFactor: 0.95, emitChannel: 'food', emitAmount, shareEnergy, stateLabel: 'returning_home' });
+        return idleAction({ turnDelta: -0.36, speedFactor: 0.95, emitChannel: 'food', emitAmount, shareEnergy, exciteNeighbors: true, stateLabel: 'returning_home' });
       }
       if (right.isNest && !left.isNest) {
-        return idleAction({ turnDelta: 0.36, speedFactor: 0.95, emitChannel: 'food', emitAmount, shareEnergy, stateLabel: 'returning_home' });
+        return idleAction({ turnDelta: 0.36, speedFactor: 0.95, emitChannel: 'food', emitAmount, shareEnergy, exciteNeighbors: true, stateLabel: 'returning_home' });
       }
 
       if (underfoot.light < 0.35) {
         if (left.hasStoredSeed && left.humidity < 0.44 && !right.hasStoredSeed) {
-          return idleAction({ turnDelta: -0.36 + wallBias, speedFactor: 0.95, emitChannel: 'food', emitAmount, stateLabel: 'storing_seed' });
+          return idleAction({ turnDelta: -0.36 + wallBias, speedFactor: 0.95, emitChannel: 'food', emitAmount, exciteNeighbors: true, stateLabel: 'storing_seed' });
         }
         if (right.hasStoredSeed && right.humidity < 0.44 && !left.hasStoredSeed) {
-          return idleAction({ turnDelta: 0.36 + wallBias, speedFactor: 0.95, emitChannel: 'food', emitAmount, stateLabel: 'storing_seed' });
+          return idleAction({ turnDelta: 0.36 + wallBias, speedFactor: 0.95, emitChannel: 'food', emitAmount, exciteNeighbors: true, stateLabel: 'storing_seed' });
         }
       }
 
@@ -372,7 +375,7 @@ export class BiologicalBrain implements AntBrain {
       // (entrance tube); once inside a too-wet dark chamber, drift toward drier dark granary ground.
       const maxHome = Math.max(left.home, center.home, right.home);
       let turn: number;
-      if (underfoot.light > 0.36 && maxHome < 0.015) {
+      if (underfoot.light > 0.55 && maxHome < 0.015) {
         // Out in bright Outworld with no HOME trail yet: seek darker shade (entrance) + any faint HOME
         const shadeScore = (a: AntennaReading): number =>
           a.blocked ? 0 : Math.max(0, underfoot.light - a.light) * 1.4 + a.home * 2.0;
@@ -422,6 +425,7 @@ export class BiologicalBrain implements AntBrain {
         emitChannel: 'food',
         emitAmount,
         shareEnergy,
+        exciteNeighbors: true,
         stateLabel: underfoot.light < 0.35 ? 'storing_seed' : 'returning_home',
       });
     }
@@ -465,14 +469,15 @@ export class BiologicalBrain implements AntBrain {
         }
       }
 
-      // Steer uphill on (light + dryness - home - dig) -> naturally exits dark humid nest into bright dry outworld!
+      // Steer uphill on relative (light + dryness) and downhill on (home + dig) ->
+      // naturally exits dark humid nest into bright dry outworld without diluting legacy presets!
       const dumpScore = (a: AntennaReading): number =>
-        a.blocked ? 0 : a.light * 1.1 + (1 - a.humidity) * 0.7 + (1 - a.home) * 0.65 + (1 - a.dig) * 0.4;
-      const uDump =
-        underfoot.light * 1.1 +
-        (1 - underfoot.humidity) * 0.7 +
-        (1 - underfoot.home) * 0.65 +
-        (1 - underfoot.dig) * 0.4;
+        a.blocked
+          ? 0
+          : Math.max(0, a.light - underfoot.light) * 1.6 +
+            Math.max(0, underfoot.humidity - a.humidity) * 1.1 +
+            Math.max(0, 1 - (a.home * 0.75 + a.dig * 0.65));
+      const uDump = Math.max(0, 1 - (underfoot.home * 0.75 + underfoot.dig * 0.65));
 
       const haulTurn = this.steerAlongGradient(
         dumpScore(left),
@@ -598,23 +603,48 @@ export class BiologicalBrain implements AntBrain {
     if ((underfoot.isNest || (underfoot.home > 0.72 && underfoot.light < 0.25)) && internal.energy < 0.42) {
       return idleAction({
         turnDelta: (randomA - 0.5) * 0.4,
-        speedFactor: 0.18,
+        speedFactor: 0.14,
         emitChannel: 'home',
-        emitAmount: 0.25,
+        emitAmount: 0.22,
         stateLabel: 'resting',
       });
     }
 
     const homeAmount = this.homeDeposit(internal.stepsSinceNest);
+    const maxFoodPheromone = Math.max(left.food, center.food, right.food);
+    const isRecruited = internal.forageExcitement >= internal.recruitThreshold;
+    const isActiveForager = internal.isScout || isRecruited;
+    const facingBrightOutworld =
+      underfoot.light < 0.34 && (center.light > 0.36 || left.light > 0.42 || right.light > 0.42);
+    const inCoveredNest = underfoot.light < 0.24 && !underfoot.isNest;
+    const inBrightOutworld = underfoot.light > 0.52;
 
-    // Soldiers patrol perimeter & nest approaches
+    // Soldiers / Majors: guard dark nest & granaries (avoid wandering randomly into sunlit Outworld unless alarmed)
     if (isSoldier) {
+      if (facingBrightOutworld) {
+        return idleAction({
+          turnDelta: randomB < 0.5 ? -0.55 : 0.55,
+          speedFactor: 0.12,
+          emitChannel: 'home',
+          emitAmount: homeAmount * 0.4,
+          shareEnergy,
+          stateLabel: 'resting',
+        });
+      }
+      if (inCoveredNest && underfoot.openNeighbors >= 3 && randomB < 0.68) {
+        return idleAction({
+          turnDelta: (randomA - 0.5) * 0.22,
+          speedFactor: 0.06,
+          shareEnergy,
+          stateLabel: 'resting',
+        });
+      }
       let patrolTurn = (randomA - 0.5) * 2 * internal.wanderNoise * 0.9;
-      if (underfoot.home < 0.04 && Math.max(left.home, center.home, right.home) > 0.01) {
+      if (inBrightOutworld || (underfoot.home < 0.04 && Math.max(left.home, center.home, right.home) > 0.01)) {
         patrolTurn = this.steerAlongGradient(
-          left.home,
-          center.home,
-          right.home,
+          left.home + (inBrightOutworld ? Math.max(0, underfoot.light - left.light) : 0),
+          center.home + (inBrightOutworld ? Math.max(0, underfoot.light - center.light) : 0),
+          right.home + (inBrightOutworld ? Math.max(0, underfoot.light - right.light) : 0),
           underfoot.home,
           0.005,
           internal.wanderNoise * 0.7,
@@ -627,9 +657,9 @@ export class BiologicalBrain implements AntBrain {
       }
       return idleAction({
         turnDelta: patrolTurn + wallBias,
-        speedFactor: 0.92,
+        speedFactor: 0.88,
         emitChannel: 'home',
-        emitAmount: homeAmount * 0.5,
+        emitAmount: homeAmount * 0.45,
         shareEnergy,
         stateLabel: 'exploring',
       });
@@ -637,17 +667,16 @@ export class BiologicalBrain implements AntBrain {
 
     // Direct antennal touch with food
     if (center.hasFood) {
-      return idleAction({ turnDelta: wallBias, speedFactor: 1.05, emitChannel: 'home', emitAmount: homeAmount, shareEnergy, stateLabel: 'following_food' });
+      return idleAction({ turnDelta: wallBias, speedFactor: 1.08, emitChannel: 'home', emitAmount: homeAmount, shareEnergy, stateLabel: 'following_food' });
     }
     if (left.hasFood && !right.hasFood) {
-      return idleAction({ turnDelta: -0.38, speedFactor: 1.0, emitChannel: 'home', emitAmount: homeAmount, shareEnergy, stateLabel: 'following_food' });
+      return idleAction({ turnDelta: -0.38, speedFactor: 1.04, emitChannel: 'home', emitAmount: homeAmount, shareEnergy, stateLabel: 'following_food' });
     }
     if (right.hasFood && !left.hasFood) {
-      return idleAction({ turnDelta: 0.38, speedFactor: 1.0, emitChannel: 'home', emitAmount: homeAmount, shareEnergy, stateLabel: 'following_food' });
+      return idleAction({ turnDelta: 0.38, speedFactor: 1.04, emitChannel: 'home', emitAmount: homeAmount, shareEnergy, stateLabel: 'following_food' });
     }
 
-    // Follow FOOD pheromone trail
-    const maxFoodPheromone = Math.max(left.food, center.food, right.food);
+    // Follow FOOD pheromone trail (wakes reserve workers immediately when a scout brings back a trail!)
     if (maxFoodPheromone > internal.foodThreshold) {
       const turnDelta = this.steerAlongGradient(
         left.food,
@@ -655,16 +684,17 @@ export class BiologicalBrain implements AntBrain {
         right.food,
         underfoot.food,
         internal.foodThreshold * 0.5,
-        internal.wanderNoise * 0.55,
+        internal.wanderNoise * 0.52,
         randomA,
         randomB,
       );
       return idleAction({
         turnDelta: turnDelta + wallBias,
-        speedFactor: 1.04,
+        speedFactor: 1.08,
         emitChannel: 'home',
         emitAmount: homeAmount,
         shareEnergy,
+        exciteNeighbors: isRecruited && underfoot.light < 0.35,
         stateLabel: 'following_food',
       });
     }
@@ -695,7 +725,115 @@ export class BiologicalBrain implements AntBrain {
       });
     }
 
-    // Exploring: correlated random walk + outward dispersion near nest core
+    // --- Biological Foraging Economy (Charbonneau & Dornhaus + Deborah Gordon) ---
+    // 1. Vestibule Gate: un-recruited reserve workers wait calmly in the dark entrance vestibule
+    //    instead of wasting water/energy wandering randomly into the bright dry Outworld!
+    if (!isActiveForager && facingBrightOutworld) {
+      const awayTurn =
+        left.light < right.light - 0.05
+          ? -0.45
+          : right.light < left.light - 0.05
+            ? 0.45
+            : randomB < 0.5
+              ? -0.6
+              : 0.6;
+      return idleAction({
+        turnDelta: awayTurn,
+        speedFactor: 0.08,
+        shareEnergy,
+        stateLabel: 'resting',
+      });
+    }
+
+    // 2. Inactive Nest Reserve: ~60% of colony rests calmly inside dark chambers until recruited
+    //    by antennal encounters or a scout's FOOD trail (saving water & energy).
+    if (!isActiveForager && inCoveredNest && underfoot.openNeighbors >= 3) {
+      const gentleShuffle = randomB < 0.12;
+      return idleAction({
+        turnDelta: (randomA - 0.5) * (gentleShuffle ? 0.55 : 0.16),
+        speedFactor: gentleShuffle ? 0.38 : 0.03,
+        shareEnergy,
+        stateLabel: 'resting',
+      });
+    }
+
+    // 3. Un-recruited worker left out in bright Outworld after food runs out -> return inside to rest!
+    if (!isActiveForager && inBrightOutworld) {
+      const returnTurn = this.steerAlongGradient(
+        left.home * 1.4 + Math.max(0, underfoot.light - left.light) * 1.6,
+        center.home * 1.4 + Math.max(0, underfoot.light - center.light) * 1.6,
+        right.home * 1.4 + Math.max(0, underfoot.light - right.light) * 1.6,
+        underfoot.home * 1.4,
+        0.005,
+        internal.wanderNoise * 0.55,
+        randomA,
+        randomB,
+      );
+      return idleAction({
+        turnDelta: returnTurn + wallBias,
+        speedFactor: 0.92,
+        emitChannel: 'home',
+        emitAmount: homeAmount * 0.4,
+        shareEnergy,
+        stateLabel: 'exploring',
+      });
+    }
+
+    // 4. Smart Scout & Recruited Forager Exploration:
+    //    - Inside dark nest: recruited workers head smoothly toward the bright entrance / FOOD trail.
+    //    - Outside in bright Outworld: scouts use Lévy-like straighter sweeps + wall-following thigmotaxis!
+    if (isActiveForager && inCoveredNest && isRecruited) {
+      // Recruited worker waking inside the nest: move outward along lower HOME / brighter exit
+      const exitScore = (a: AntennaReading): number =>
+        a.blocked ? 0 : a.light * 1.4 + a.food * 2.5 + (1 - a.home) * 0.35;
+      const exitTurn = this.steerAlongGradient(
+        exitScore(left),
+        exitScore(center),
+        exitScore(right),
+        underfoot.light * 1.4 + underfoot.food * 2.5 + (1 - underfoot.home) * 0.35,
+        0.01,
+        internal.wanderNoise * 0.55,
+        randomA,
+        randomB,
+      );
+      return idleAction({
+        turnDelta: exitTurn + wallBias,
+        speedFactor: 1.05,
+        emitChannel: 'home',
+        emitAmount: homeAmount,
+        shareEnergy,
+        exciteNeighbors: internal.forageExcitement > internal.recruitThreshold + 0.14,
+        stateLabel: 'exploring',
+      });
+    }
+
+    if (inBrightOutworld) {
+      // Smart Scout search: straighter Lévy-like trajectories + thigmotaxis (hugging walls/corners)
+      let scoutTurn: number;
+      if (left.blocked && !right.blocked) {
+        // Wall on left: follow wall smoothly (thigmotaxis) with slight chance to peel off
+        scoutTurn = randomB < 0.08 ? 0.32 : 0.05 + (randomA - 0.5) * 0.12;
+      } else if (right.blocked && !left.blocked) {
+        scoutTurn = randomB < 0.08 ? -0.32 : -0.05 + (randomA - 0.5) * 0.12;
+      } else if (randomB < 0.045) {
+        // Occasional wider reorientation turn (Lévy search jump)
+        scoutTurn = (randomA - 0.5) * 1.25;
+      } else {
+        // Long straight sweep covering large area quickly with very few scouts
+        scoutTurn = (randomA - 0.5) * 0.16;
+      }
+
+      return idleAction({
+        turnDelta: scoutTurn,
+        speedFactor: 1.08,
+        emitChannel: 'home',
+        emitAmount: homeAmount,
+        shareEnergy,
+        stateLabel: 'exploring',
+      });
+    }
+
+    // Classic exploring (legacy presets & scouts navigating dark corridors)
     let drift = (randomA - 0.5) * 2 * internal.wanderNoise;
 
     if (underfoot.isNest || underfoot.home > 0.72) {
@@ -788,8 +926,8 @@ export class BiologicalBrain implements AntBrain {
   }
 
   private homeDeposit(stepsSinceNest: number): number {
-    if (stepsSinceNest > 420) return 0;
-    return Math.max(0.012, 0.62 * Math.exp(-stepsSinceNest / 200));
+    if (stepsSinceNest > 380) return 0;
+    return Math.max(0.008, 0.64 * Math.exp(-stepsSinceNest / 130));
   }
 
   private foodDeposit(stepsSinceFood: number): number {
