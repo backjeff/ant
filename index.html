@@ -106,7 +106,7 @@
             <div class="preset-group">
               <label for="style-select" class="sr-only">Estilo gráfico</label>
               <select id="style-select" class="select-input" title="Estilo visual do formicário">
-                <option value="cartoon" selected>Estilo: Cartoon</option>
+                <option value="cartoon" selected>Estilo: Cartoon (Contraste)</option>
                 <option value="telemetry_dark">Estilo: Telemetria Escura</option>
               </select>
               <label for="preset-select" class="sr-only">Cenário</label>
@@ -123,8 +123,8 @@
           <div class="canvas-frame">
             <canvas id="colony-canvas" aria-label="Simulação interativa do formigueiro"></canvas>
             <div class="canvas-hud" role="group" aria-label="Controles de câmera e visualização">
-              <button id="btn-view-clean" class="hud-btn active" type="button" title="Alternar entre visão realista limpa (Olho Nu) e camadas de feromônios/microclima">
-                Olho Nu
+              <button id="btn-view-clean" class="hud-btn" type="button" title="Alternar entre trilhas/sensores visíveis e visão limpa (Olho Nu)">
+                Sensores
               </button>
               <div class="hud-zoom-group">
                 <button id="btn-zoom-out" class="hud-btn" type="button" aria-label="Diminuir zoom">−</button>
@@ -133,11 +133,11 @@
               </div>
             </div>
             <div class="canvas-legend" aria-hidden="true">
-              <span><i class="swatch swatch-seed-stored"></i>Celeiro Seco</span>
+              <span><i class="swatch swatch-seed-stored"></i>Sementes</span>
               <span><i class="swatch swatch-water"></i>Água</span>
               <span><i class="swatch swatch-brood"></i>Cria</span>
               <span><i class="swatch swatch-home"></i>Casa</span>
-              <span><i class="swatch swatch-food"></i>Trilha</span>
+              <span><i class="swatch swatch-food"></i>Trilha Comida</span>
               <span><i class="swatch swatch-humidity"></i>Umidade</span>
               <span><i class="swatch swatch-heat"></i>Calor</span>
             </div>
@@ -175,11 +175,11 @@
               </div>
               <div class="toggle-list">
                 <label class="toggle-row">
-                  <input id="layer-humidity" type="checkbox" />
+                  <input id="layer-humidity" type="checkbox" checked />
                   <span>Mapa de Umidade (% UR)</span>
                 </label>
                 <label class="toggle-row">
-                  <input id="layer-temperature" type="checkbox" />
+                  <input id="layer-temperature" type="checkbox" checked />
                   <span>Mapa Térmico (°C)</span>
                 </label>
                 <label class="toggle-row">
@@ -187,24 +187,24 @@
                   <span>Mapa de Luz (Outworld)</span>
                 </label>
                 <label class="toggle-row">
-                  <input id="layer-home" type="checkbox" />
-                  <span>Trilha de Casa (HOME)</span>
+                  <input id="layer-home" type="checkbox" checked />
+                  <span>Trilha de Casa (HOME · Ciano)</span>
                 </label>
                 <label class="toggle-row">
-                  <input id="layer-food" type="checkbox" />
-                  <span>Trilha de Comida (FOOD)</span>
+                  <input id="layer-food" type="checkbox" checked />
+                  <span>Trilha de Comida (FOOD · Magenta)</span>
                 </label>
                 <label class="toggle-row">
-                  <input id="layer-dig" type="checkbox" />
-                  <span>Escavação (DIG)</span>
+                  <input id="layer-dig" type="checkbox" checked />
+                  <span>Escavação (DIG · Verde)</span>
                 </label>
                 <label class="toggle-row">
                   <input id="layer-brood" type="checkbox" checked />
-                  <span>Sinal da Cria (BROOD)</span>
+                  <span>Sinal da Cria (BROOD · Violeta)</span>
                 </label>
                 <label class="toggle-row">
                   <input id="layer-alarm" type="checkbox" checked />
-                  <span>Feromônio de Alarme</span>
+                  <span>Feromônio de Alarme (Vermelho)</span>
                 </label>
                 <label class="toggle-row">
                   <input id="layer-sensors" type="checkbox" checked />

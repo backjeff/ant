@@ -9,13 +9,13 @@ export interface VisualStyleMeta {
 export const VISUAL_STYLES: readonly VisualStyleMeta[] = [
   {
     id: 'cartoon',
-    label: 'Cartoon',
-    description: 'Visual 2D ilustrado colorido com contornos nítidos, formigas expressivas e performance máxima.',
+    label: 'Cartoon (Alto Contraste)',
+    description: 'Fundo escuro neutro, formigas claras expressivas e trilhas neon de alto contraste.',
   },
   {
     id: 'telemetry_dark',
     label: 'Telemetria Escura',
-    description: 'Alto contraste científico 2D para análise de feromônios e gradientes.',
+    description: 'Visual científico minimalista de alto contraste para análise de gradientes.',
   },
 ] as const;
 
@@ -39,7 +39,7 @@ export interface RenderTheme {
   readonly wallBase: RgbTuple;
   readonly wallBorder: RgbTuple;
 
-  // Interior covered chamber floor vs bright sunlit Outworld sand
+  // Interior covered chamber floor vs bright Outworld floor
   readonly chamberFloorDry: RgbTuple;
   readonly chamberFloorWet: RgbTuple;
   readonly outworldFloor: RgbTuple;
@@ -47,6 +47,13 @@ export interface RenderTheme {
   // Classic excavatable dirt & nest colors
   readonly dirtBase: RgbTuple;
   readonly nestWarm: RgbTuple;
+
+  // High-contrast pheromone trail colors (data-driven per theme)
+  readonly pheromoneHome: RgbTuple;
+  readonly pheromoneFood: RgbTuple;
+  readonly pheromoneDig: RgbTuple;
+  readonly pheromoneBrood: RgbTuple;
+  readonly pheromoneAlarm: RgbTuple;
 
   // Ant sprite anatomy colors
   readonly antOutline: string;
@@ -73,43 +80,49 @@ export interface RenderTheme {
 export const RENDER_THEMES: Record<VisualStyleId, RenderTheme> = {
   cartoon: {
     id: 'cartoon',
-    label: 'Cartoon',
-    isLightSubstrate: true,
+    label: 'Cartoon (Alto Contraste)',
+    isLightSubstrate: false,
     isCartoon: true,
-    canvasBg: '#d4a373',
+    canvasBg: '#111622',
 
-    // Clean warm terracotta/clay labyrinth walls with dark-brown ink outline
-    wallBase: { r: 194, g: 148, b: 108 },
-    wallBorder: { r: 88, g: 58, b: 38 },
+    // Neutral cool slate-indigo walls with crisp dark ink outline (zero color clash with trails!)
+    wallBase: { r: 72, g: 86, b: 116 },
+    wallBorder: { r: 16, g: 21, b: 34 },
 
-    // Cozy cartoon tunnel floor (dry tan -> cool wet slate-brown)
-    chamberFloorDry: { r: 120, g: 92, b: 68 },
-    chamberFloorWet: { r: 74, g: 88, b: 104 },
-    // Bright cheerful sandy-cream Outworld
-    outworldFloor: { r: 242, g: 224, b: 184 },
+    // Dark neutral chamber floor (dry charcoal -> cool wet navy) vs lighter slate Outworld
+    chamberFloorDry: { r: 19, g: 23, b: 33 },
+    chamberFloorWet: { r: 16, g: 46, b: 74 },
+    outworldFloor: { r: 44, g: 53, b: 71 },
 
-    dirtBase: { r: 138, g: 96, b: 62 },
-    nestWarm: { r: 162, g: 112, b: 68 },
+    dirtBase: { r: 78, g: 72, b: 92 },
+    nestWarm: { r: 46, g: 54, b: 74 },
 
-    // High-readability cartoon Messor barbarus with crisp dark ink outlines
-    antOutline: '#1c120d',
-    workerThorax: '#5e3422',
-    workerGaster: '#3a1f14',
-    workerHead: '#743e27',
-    workerLegs: '#2a160e',
-    workerRestingThorax: '#7a5946',
-    workerRestingGaster: '#573d2f',
+    // Vivid, color-wheel-separated neon trails for instant readability on mobile
+    pheromoneHome: { r: 0, g: 229, b: 255 },    // Electric Cyan (#00e5ff)
+    pheromoneFood: { r: 255, g: 46, b: 196 },   // Hot Neon Magenta (#ff2ec4)
+    pheromoneDig: { r: 57, g: 255, b: 20 },     // Neon Lime (#39ff14)
+    pheromoneBrood: { r: 192, g: 132, b: 252 }, // Bright Violet (#c084fc)
+    pheromoneAlarm: { r: 255, g: 42, b: 42 },   // Blazing Red (#ff2a2a)
 
-    majorThorax: '#6c2c1b',
-    majorGaster: '#381911',
-    majorHead: '#c94324',
+    // Bright cartoon ants with crisp black ink outline (pop clearly over dark slate & neon trails)
+    antOutline: '#090d16',
+    workerThorax: '#f1f5f9',
+    workerGaster: '#cbd5e1',
+    workerHead: '#ffffff',
+    workerLegs: '#94a3b8',
+    workerRestingThorax: '#6b7a90',
+    workerRestingGaster: '#4e5b6e',
 
-    queenGaster: '#36180f',
-    queenThorax: '#8c311b',
-    queenHead: '#c94524',
-    chitinSpecular: 'rgba(255, 250, 235, 0.55)',
+    majorThorax: '#ffe4c4',
+    majorGaster: '#94a3b8',
+    majorHead: '#ff4757',
 
-    pheromoneAlpha: 0.52,
+    queenGaster: '#9333ea',
+    queenThorax: '#facc15',
+    queenHead: '#ff6b35',
+    chitinSpecular: 'rgba(255, 255, 255, 0.72)',
+
+    pheromoneAlpha: 1.0,
     drawPhysicalFixtures: true,
   },
 
@@ -118,34 +131,40 @@ export const RENDER_THEMES: Record<VisualStyleId, RenderTheme> = {
     label: 'Telemetria Escura',
     isLightSubstrate: false,
     isCartoon: false,
-    canvasBg: '#171411',
+    canvasBg: '#0c0f16',
 
-    wallBase: { r: 66, g: 63, b: 60 },
-    wallBorder: { r: 98, g: 93, b: 86 },
+    wallBase: { r: 56, g: 62, b: 74 },
+    wallBorder: { r: 94, g: 102, b: 118 },
 
-    chamberFloorDry: { r: 27, g: 23, b: 19 },
-    chamberFloorWet: { r: 22, g: 28, b: 36 },
-    outworldFloor: { r: 54, g: 46, b: 35 },
+    chamberFloorDry: { r: 14, g: 17, b: 23 },
+    chamberFloorWet: { r: 16, g: 34, b: 54 },
+    outworldFloor: { r: 30, g: 35, b: 46 },
 
-    dirtBase: { r: 86, g: 62, b: 42 },
-    nestWarm: { r: 96, g: 62, b: 36 },
+    dirtBase: { r: 68, g: 60, b: 72 },
+    nestWarm: { r: 42, g: 46, b: 58 },
 
-    antOutline: 'rgba(15, 11, 8, 0.7)',
-    workerThorax: '#d6c3a5',
-    workerGaster: '#9b7b58',
-    workerHead: '#e2d2b8',
-    workerLegs: 'rgba(220, 198, 168, 0.72)',
-    workerRestingThorax: '#a1907a',
-    workerRestingGaster: '#6b5742',
+    pheromoneHome: { r: 0, g: 229, b: 255 },
+    pheromoneFood: { r: 255, g: 46, b: 196 },
+    pheromoneDig: { r: 57, g: 255, b: 20 },
+    pheromoneBrood: { r: 192, g: 132, b: 252 },
+    pheromoneAlarm: { r: 255, g: 42, b: 42 },
 
-    majorThorax: '#d98c5f',
-    majorGaster: '#7c3f23',
-    majorHead: '#e89968',
+    antOutline: 'rgba(10, 12, 18, 0.85)',
+    workerThorax: '#e2e8f0',
+    workerGaster: '#94a3b8',
+    workerHead: '#f8fafc',
+    workerLegs: 'rgba(203, 213, 225, 0.78)',
+    workerRestingThorax: '#64748b',
+    workerRestingGaster: '#475569',
 
-    queenGaster: '#5a2e16',
-    queenThorax: '#c8843b',
-    queenHead: '#e4ad63',
-    chitinSpecular: 'rgba(255, 248, 235, 0.28)',
+    majorThorax: '#fdba74',
+    majorGaster: '#94a3b8',
+    majorHead: '#f43f5e',
+
+    queenGaster: '#7e22ce',
+    queenThorax: '#facc15',
+    queenHead: '#fb923c',
+    chitinSpecular: 'rgba(255, 255, 255, 0.4)',
 
     pheromoneAlpha: 1.0,
     drawPhysicalFixtures: true,

@@ -143,17 +143,17 @@ let latestChampionGenome: NeuralGenomeJSON | null = null;
 const fitnessHistory: FitnessPoint[] = [];
 let evoRunning = false;
 
-// Clean Natural View by default in Cartoon / Realistic modes; 1 tap switches to full Sensors overlay
-let isCleanView = savedStyle !== 'telemetry_dark';
+// Show high-contrast pheromone trails & microclimate by default; 1 tap switches to Olho Nu
+let isCleanView = false;
 
 const layers: RenderLayers = {
-  showHomePheromone: !isCleanView,
-  showFoodPheromone: !isCleanView,
-  showDigPheromone: !isCleanView,
-  showBroodPheromone: !isCleanView,
+  showHomePheromone: true,
+  showFoodPheromone: true,
+  showDigPheromone: true,
+  showBroodPheromone: true,
   showAlarmPheromone: true,
-  showHumidity: !isCleanView,
-  showTemperature: !isCleanView,
+  showHumidity: true,
+  showTemperature: true,
   showLight: false,
   showAntSensors: true,
 };
@@ -330,15 +330,6 @@ styleSelect.addEventListener('change', () => {
   } catch {
     // Ignore storage restrictions
   }
-  // Clean Natural View for Cartoon/Realistic, Sensors overlay for Dark Telemetry
-  isCleanView = nextStyle !== 'telemetry_dark';
-  layers.showHumidity = !isCleanView;
-  layers.showTemperature = !isCleanView;
-  layers.showHomePheromone = !isCleanView;
-  layers.showFoodPheromone = !isCleanView;
-  layers.showDigPheromone = !isCleanView;
-  layers.showBroodPheromone = !isCleanView;
-  syncLayerCheckboxes();
 });
 
 btnViewClean.addEventListener('click', () => {

@@ -448,31 +448,31 @@ body {
 }
 
 .swatch-home {
-  background: var(--accent-home);
+  background: #00e5ff;
 }
 
 .swatch-food {
-  background: var(--accent-amber);
+  background: #ff2ec4;
 }
 
 .swatch-dig {
-  background: var(--accent-dig);
+  background: #39ff14;
 }
 
 .swatch-brood {
-  background: var(--accent-brood);
+  background: #c084fc;
 }
 
 .swatch-dirt {
-  background: #7c5638;
+  background: #787092;
 }
 
 .swatch-seed {
-  background: var(--accent-green);
+  background: #ffd43b;
 }
 
 .swatch-seed-stored {
-  background: #e5b94c;
+  background: #ffd43b;
 }
 
 .swatch-water {
@@ -488,7 +488,7 @@ body {
 }
 
 .swatch-alarm {
-  background: var(--accent-alarm);
+  background: #ff2a2a;
 }
 
 /* Right Inspector Rail */

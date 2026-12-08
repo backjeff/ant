@@ -614,20 +614,20 @@ export class FormicariumRenderer {
       ctx.stroke();
     }
 
-    // Cute cartoon eyes OR subtle realistic gloss on head
+    // Crisp cartoon eyes with tiny catchlight (high contrast on bright heads)
     if (isCartoon) {
       const eyeX = len * 0.68;
       const eyeY = headR * 0.44;
-      const eyeR = Math.max(1.3, headR * 0.28);
-      ctx.fillStyle = '#ffffff';
+      const eyeR = Math.max(1.4, headR * 0.3);
+      ctx.fillStyle = '#090d16';
       ctx.beginPath();
       ctx.arc(eyeX, -eyeY, eyeR, 0, Math.PI * 2);
       ctx.arc(eyeX, eyeY, eyeR, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#140c08';
+      ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.arc(eyeX + eyeR * 0.25, -eyeY, eyeR * 0.55, 0, Math.PI * 2);
-      ctx.arc(eyeX + eyeR * 0.25, eyeY, eyeR * 0.55, 0, Math.PI * 2);
+      ctx.arc(eyeX + eyeR * 0.28, -eyeY - eyeR * 0.22, eyeR * 0.34, 0, Math.PI * 2);
+      ctx.arc(eyeX + eyeR * 0.28, eyeY - eyeR * 0.22, eyeR * 0.34, 0, Math.PI * 2);
       ctx.fill();
     } else {
       ctx.fillStyle = th.chitinSpecular;
@@ -939,104 +939,68 @@ export class FormicariumRenderer {
           b = b * (1 - blend) + db * blend;
         }
 
-        // Pheromones
-        if (showHome && home[idx] > 0.01) {
-          const intensity = Math.min(1, Math.pow(home[idx], 0.74));
-          if (isLightBg) {
-            const a = intensity * 0.28 * pAlpha;
-            r = r * (1 - a) + 34 * a;
-            g = g * (1 - a) + 128 * a;
-            b = b * (1 - a) + 178 * a;
-          } else {
-            r += intensity * 18;
-            g += intensity * 84;
-            b += intensity * 116;
-          }
+        // High-contrast theme-driven pheromone trails (perceptual gamma so even faint trails pop)
+        if (showHome && home[idx] > 0.008) {
+          const a = Math.min(0.78, Math.pow(home[idx], 0.56) * 0.78 * pAlpha);
+          r = r * (1 - a) + th.pheromoneHome.r * a;
+          g = g * (1 - a) + th.pheromoneHome.g * a;
+          b = b * (1 - a) + th.pheromoneHome.b * a;
         }
 
-        if (showFood && foodP[idx] > 0.01) {
-          const intensity = Math.min(1, Math.pow(foodP[idx], 0.68));
-          if (isLightBg) {
-            const a = intensity * 0.42 * pAlpha;
-            r = r * (1 - a) + 216 * a;
-            g = g * (1 - a) + 126 * a;
-            b = b * (1 - a) + 18 * a;
-          } else {
-            r += intensity * 195;
-            g += intensity * 124;
-            b += intensity * 18;
-          }
+        if (showFood && foodP[idx] > 0.008) {
+          const a = Math.min(0.92, Math.pow(foodP[idx], 0.5) * 0.92 * pAlpha);
+          r = r * (1 - a) + th.pheromoneFood.r * a;
+          g = g * (1 - a) + th.pheromoneFood.g * a;
+          b = b * (1 - a) + th.pheromoneFood.b * a;
         }
 
-        if (showDig && digP[idx] > 0.01) {
-          const intensity = Math.min(1, Math.pow(digP[idx], 0.68));
-          if (isLightBg) {
-            const a = intensity * 0.36 * pAlpha;
-            r = r * (1 - a) + 26 * a;
-            g = g * (1 - a) + 158 * a;
-            b = b * (1 - a) + 108 * a;
-          } else {
-            r += intensity * 38;
-            g += intensity * 165;
-            b += intensity * 118;
-          }
+        if (showDig && digP[idx] > 0.008) {
+          const a = Math.min(0.86, Math.pow(digP[idx], 0.54) * 0.86 * pAlpha);
+          r = r * (1 - a) + th.pheromoneDig.r * a;
+          g = g * (1 - a) + th.pheromoneDig.g * a;
+          b = b * (1 - a) + th.pheromoneDig.b * a;
         }
 
-        if (showBrood && broodP[idx] > 0.015) {
-          const intensity = Math.min(1, Math.pow(broodP[idx], 0.7));
-          if (isLightBg) {
-            const a = intensity * 0.32 * pAlpha;
-            r = r * (1 - a) + 240 * a;
-            g = g * (1 - a) + 214 * a;
-            b = b * (1 - a) + 162 * a;
-          } else {
-            r += intensity * 110;
-            g += intensity * 88;
-            b += intensity * 62;
-          }
+        if (showBrood && broodP[idx] > 0.01) {
+          const a = Math.min(0.75, Math.pow(broodP[idx], 0.56) * 0.75 * pAlpha);
+          r = r * (1 - a) + th.pheromoneBrood.r * a;
+          g = g * (1 - a) + th.pheromoneBrood.g * a;
+          b = b * (1 - a) + th.pheromoneBrood.b * a;
         }
 
-        if (showAlarm && alarm[idx] > 0.015) {
-          const intensity = Math.min(1, Math.pow(alarm[idx], 0.65));
-          if (isLightBg) {
-            const a = intensity * 0.55;
-            r = r * (1 - a) + 212 * a;
-            g = g * (1 - a) + 42 * a;
-            b = b * (1 - a) + 34 * a;
-          } else {
-            r += intensity * 210;
-            g += intensity * 36;
-            b += intensity * 28;
-          }
+        if (showAlarm && alarm[idx] > 0.01) {
+          const a = Math.min(0.92, Math.pow(alarm[idx], 0.52) * 0.92);
+          r = r * (1 - a) + th.pheromoneAlarm.r * a;
+          g = g * (1 - a) + th.pheromoneAlarm.g * a;
+          b = b * (1 - a) + th.pheromoneAlarm.b * a;
         }
 
-        // Stored granary base tint
+        // Stored granary base tint (vivid gold glow under seed piles)
         if (storedSeeds[idx] > 0.05) {
-          const sNorm = Math.min(1, storedSeeds[idx] / 6);
-          const blend = 0.4 + 0.35 * sNorm;
-          r = r * (1 - blend) + (214 + 28 * sNorm) * blend;
-          g = g * (1 - blend) + (168 + 28 * sNorm) * blend;
-          b = b * (1 - blend) + (62 + 14 * sNorm) * blend;
+          const sNorm = Math.min(1, storedSeeds[idx] / 5);
+          const blend = 0.52 + 0.36 * sNorm;
+          r = r * (1 - blend) + 255 * blend;
+          g = g * (1 - blend) + (204 + 24 * sNorm) * blend;
+          b = b * (1 - blend) + 46 * blend;
         }
 
-        // Outworld harvestable seeds painted directly into field buffer (0 vector draw calls!)
+        // Outworld harvestable seeds painted directly into field buffer (vivid gold-yellow kernels!)
         const foodAmt = food[idx];
         if (foodAmt > 0.05) {
           const fNorm = Math.min(1, foodAmt / 8);
-          const blend = 0.58 + 0.42 * fNorm;
+          const blend = 0.68 + 0.32 * fNorm;
           if (hasMicroclimate) {
-            // Varied golden/amber/brown seed-mix kernels in pixel buffer
             const speck = noise[idx] & 3;
-            const fr = (speck === 0 ? 198 : speck === 1 ? 156 : 226) + 18 * fNorm;
-            const fg = (speck === 0 ? 152 : speck === 1 ? 114 : 184) + 20 * fNorm;
-            const fb = (speck === 0 ? 62 : speck === 1 ? 46 : 74) + 10 * fNorm;
+            const fr = speck === 0 ? 255 : speck === 1 ? 236 : 255;
+            const fg = speck === 0 ? 212 : speck === 1 ? 182 : 228;
+            const fb = speck === 0 ? 48 : speck === 1 ? 30 : 72;
             r = r * (1 - blend) + fr * blend;
             g = g * (1 - blend) + fg * blend;
             b = b * (1 - blend) + fb * blend;
           } else {
-            const fr = 104 + 44 * fNorm + grain;
-            const fg = 176 + 52 * fNorm + grain;
-            const fb = 68 + 20 * fNorm;
+            const fr = 120 + 48 * fNorm + grain;
+            const fg = 225 + 30 * fNorm + grain;
+            const fb = 76 + 20 * fNorm;
             r = r * (1 - blend) + fr * blend;
             g = g * (1 - blend) + fg * blend;
             b = b * (1 - blend) + fb * blend;
@@ -1063,10 +1027,8 @@ export class FormicariumRenderer {
     // 1. Acrylic divider & entrance tube rim
     const divX = 142.5 * sx;
     ctx.strokeStyle = isCartoon
-      ? 'rgba(72, 50, 34, 0.7)'
-      : this.theme.isLightSubstrate
-        ? 'rgba(255, 252, 245, 0.55)'
-        : 'rgba(210, 224, 236, 0.24)';
+      ? 'rgba(190, 214, 248, 0.55)'
+      : 'rgba(210, 224, 236, 0.3)';
     ctx.lineWidth = Math.max(1.5, sx * 1.1);
     ctx.beginPath();
     ctx.moveTo(divX, 2 * sy);
@@ -1174,8 +1136,8 @@ export class FormicariumRenderer {
     }
     if (xs.length === 0) return;
 
-    // Pass 1: crisp dark outline / shadow batch (1 fill call)
-    ctx.fillStyle = 'rgba(64, 40, 12, 0.85)';
+    // Pass 1: crisp dark ink outline batch (1 fill call)
+    ctx.fillStyle = '#090d16';
     ctx.beginPath();
     for (let i = 0; i < xs.length; i++) {
       const cx = xs[i];
@@ -1185,8 +1147,8 @@ export class FormicariumRenderer {
     }
     ctx.fill();
 
-    // Pass 2: bright golden-wheat seed kernels batch (1 fill call)
-    ctx.fillStyle = '#f6cf57';
+    // Pass 2: vivid gold seed kernels batch (1 fill call)
+    ctx.fillStyle = '#ffd43b';
     ctx.beginPath();
     for (let i = 0; i < xs.length; i++) {
       const cx = xs[i];
